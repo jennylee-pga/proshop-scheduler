@@ -1,0 +1,291 @@
+import { Fragment, useEffect, useState } from 'react'
+import Modal from '../components/Modal.jsx'
+import { supabase, must } from '../supabase.js'
+import { DOW, DOWL, byDay, fmt, hasShifts, info, monthName, span, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
+import { MIN_CLOSERS, approvedOff, fillDraft, patternFrom, ruleBreaks, shortText } from '../lib/rules.js'
+
+export function RequestDialog({ ctx, type, date, slot, onClose }) {
+  const { me, days, gridStaff } = ctx
+  const T = todayIso()
+  const myDays = days.filter((d) => d.date >= T && hasShifts(d) && !d.closed && working((d.shifts || {})[me.name]))
+  const [t, setT] = useState(type === 'timeoff' ? 'timeoff' : 'swap')
+  const [dt, setDt] = useState(date && myDays.some((d) => d.date === date) ? date : myDays[0]?.date || '')
+  const [to, setTo] = useState('')
+  const [note, setNote] = useState('')
+
+  if (type === 'pickup') {
+    return (
+      <Modal title={`Pick up ${slot}`} submitLabel="Send request" onClose={onClose} onSubmit={async () => {
+        await must(supabase.from('requests').insert({ type: 'pickup', date, slot, from_staff: me.name, note }))
+        ctx.toast('Request sent to your manager'); ctx.reload()
+      }}>
+        <p>{fmt(date, true)} · {span(ctx.types, slot)}</p>
+        <label className="f">Note for your manager (optional)<input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      </Modal>
+    )
+  }
+
+  if (!myDays.length) {
+    return (
+      <Modal title="New request" submitLabel="OK" onClose={onClose} onSubmit={async () => {}}>
+        <p>You have no upcoming shifts this month to swap or take off.</p>
+      </Modal>
+    )
+  }
+
+  const day = days.find((d) => d.date === dt)
+  const others = gridStaff.filter((n) => n !== me.name)
+
+  return (
+    <Modal title="New request" submitLabel="Send request" onClose={onClose} onSubmit={async () => {
+      if (t === 'swap' && !to) throw new Error('Pick who to swap with')
+      await must(supabase.from('requests').insert({ type: t, date: dt, to_staff: t === 'swap' ? to : null, from_staff: me.name, note }))
+      ctx.toast('Request sent to your manager'); ctx.reload()
+    }}>
+      <label className="f">What do you need?
+        <select value={t} onChange={(e) => setT(e.target.value)}>
+          <option value="swap">Swap with someone</option>
+          <option value="timeoff">Ask for the day off</option>
+        </select>
+      </label>
+      <label className="f">Which shift
+        <select value={dt} onChange={(e) => setDt(e.target.value)}>
+          {myDays.map((d) => <option key={d.date} value={d.date}>{fmt(d.date)} · {d.shifts[me.name]}</option>)}
+        </select>
+      </label>
+      {t === 'swap' && (
+        <label className="f">Swap with
+          <select value={to} onChange={(e) => setTo(e.target.value)}>
+            <option value="">Choose a person…</option>
+            {others.map((n) => { const l = (day?.shifts || {})[n] || 'OFF'; return <option key={n} value={n}>{n} · {working(l) ? l : 'Off that day'}</option> })}
+          </select>
+        </label>
+      )}
+      <label className="f">Note (optional)<input maxLength={200} placeholder="e.g. Already talked to them" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+    </Modal>
+  )
+}
+
+export function CellDialog({ ctx, date, name, onClose }) {
+  const d = ctx.days.find((x) => x.date === date)
+  const cur = (d?.shifts || {})[name] || 'OFF'
+  const opts = [...byDay(ctx.types).map((t) => t.label), 'OFF']
+  if (!opts.includes(cur)) opts.unshift(cur)
+  const [v, setV] = useState(cur)
+  const person = ctx.allStaff.find((s) => s.name === name)
+  const off = approvedOff(ctx.reqs)
+  const stations = stationList(ctx.types)
+  const dflt = (l) => stationOf(ctx.types, null, l)
+  const [am, setAm] = useState(stationOf(ctx.types, d, cur).am)
+  const [pm, setPm] = useState(stationOf(ctx.types, d, cur).pm)
+  const pickShift = (l) => { setV(l); const s = stationOf(ctx.types, d, l); setAm(s.am); setPm(s.pm) }
+  const why = (o) => ruleBreaks(person, date, o, off, o === v ? { am, pm } : stationOf(ctx.types, d, o))
+  return (
+    <Modal title={`${name} · ${fmt(date, true)}`} onClose={onClose} onSubmit={async () => {
+      if (v !== cur) await must(supabase.rpc('set_shift', { p_date: date, p_name: name, p_label: v }))
+      if (working(v)) {
+        // A station change applies to this shift number on this day only.
+        const next = { ...(d?.stations || {}) }
+        const def = dflt(v)
+        if (am === def.am && pm === def.pm) delete next[v]; else next[v] = { am, pm }
+        if (JSON.stringify(next) !== JSON.stringify(d?.stations || {})) {
+          await must(supabase.from('days').update({ stations: next, updated_at: new Date().toISOString() }).eq('date', date))
+        }
+      }
+      ctx.toast('Saved'); ctx.reload()
+    }}>
+      <label className="f">Shift
+        <select value={v} onChange={(e) => pickShift(e.target.value)}>
+          {opts.map((o) => { const i = info(ctx.types, o), w = why(o); return <option key={o} value={o}>{o === 'OFF' ? 'Off' : o}{i.lunch ? ` · lunch ${i.lunch}` : ''}{w.length ? ` ⚠ ${w[0].replace(name + ' ', '')}` : ''}</option> })}
+        </select>
+      </label>
+      {working(v) && stations.length > 0 && (
+        <div className="row-flex">
+          <label className="f" style={{ flex: 1 }}>Before lunch
+            <select value={am} onChange={(e) => setAm(e.target.value)}>{stations.map((s) => <option key={s}>{s}</option>)}</select>
+          </label>
+          <label className="f" style={{ flex: 1 }}>After lunch
+            <select value={pm} onChange={(e) => setPm(e.target.value)}>{stations.map((s) => <option key={s}>{s}</option>)}</select>
+          </label>
+        </div>
+      )}
+      {working(v) && (am !== dflt(v).am || pm !== dflt(v).pm) && <p className="muted small" style={{ margin: 0 }}>Station change is for {v} on this day only. Usually: {dflt(v).am} → {dflt(v).pm}.</p>}
+      {why(v).length > 0 && <div className="note">{why(v).join('. ')}. You can still save it; it'll be outlined in amber on the grid.</div>}
+    </Modal>
+  )
+}
+
+export function DayDialog({ ctx, date, onClose }) {
+  const d = ctx.days.find((x) => x.date === date) || {}
+  const [ev, setEv] = useState((d.events || []).join('\n'))
+  const [banner, setBanner] = useState(d.banner || '')
+  const [closed, setClosed] = useState(!!d.closed)
+  const [unf, setUnf] = useState((d.unfilled || []).join(', '))
+  return (
+    <Modal title={`Edit ${fmt(date, true)}`} onClose={onClose} onSubmit={async () => {
+      await must(supabase.from('days').update({
+        events: ev.split('\n').map((s) => s.trim()).filter(Boolean),
+        banner: banner.trim(),
+        closed,
+        unfilled: unf.split(',').map((s) => s.trim()).filter(Boolean),
+        updated_at: new Date().toISOString(),
+      }).eq('date', date))
+      ctx.toast('Day updated'); ctx.reload()
+    }}>
+      <label className="f">Events (one per line)<textarea rows={3} value={ev} onChange={(e) => setEv(e.target.value)} /></label>
+      <label className="f">Banner (e.g. tournament name)<input value={banner} onChange={(e) => setBanner(e.target.value)} /></label>
+      <label className="check"><input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} /> Course closed this day</label>
+      <label className="f">Shifts needing cover (comma separated)<input value={unf} onChange={(e) => setUnf(e.target.value)} placeholder="e.g. Open 3" /></label>
+    </Modal>
+  )
+}
+
+export function StaffDialog({ ctx, person, onClose }) {
+  const isNew = !person
+  const [name, setName] = useState(person?.name || '')
+  const [email, setEmail] = useState(person?.email || '')
+  const [role, setRole] = useState(person?.role || 'staff')
+  const [onSchedule, setOnSchedule] = useState(person ? person.on_schedule : true)
+  const [active, setActive] = useState(person ? person.active : true)
+  const [daysOff, setDaysOff] = useState(person?.days_off || [])
+  const [shiftKind, setShiftKind] = useState(person?.shift_kind || 'any')
+  const [equalShare, setEqualShare] = useState(person ? person.equal_share !== false : true)
+  const [okStations, setOkStations] = useState(person?.stations || [])
+  const allStations = stationList(ctx.types)
+  const toggleStation = (s) => setOkStations((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]))
+  const toggleDay = (d) => setDaysOff((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
+  const self = person && person.id === ctx.me.id
+
+  return (
+    <Modal title={isNew ? 'Add a person' : person.name} onClose={onClose} onSubmit={async () => {
+      const mail = email.trim().toLowerCase()
+      if (role === 'manager' && !mail) throw new Error('Managers need a sign-in email')
+      const row = { email: role === 'manager' ? mail : null, role, on_schedule: onSchedule, active,
+        days_off: daysOff, shift_kind: shiftKind, equal_share: equalShare, stations: okStations }
+      if (isNew) {
+        if (!name.trim()) throw new Error('Enter a name')
+        const maxSort = Math.max(0, ...ctx.staff.map((s) => s.sort || 0))
+        await must(supabase.from('staff').insert({ ...row, name: name.trim(), sort: maxSort + 1 }))
+        ctx.toast(`${name.trim()} added`)
+      } else {
+        await must(supabase.from('staff').update(row).eq('id', person.id))
+        ctx.toast('Saved')
+      }
+      ctx.reload()
+    }}>
+      {isNew && <label className="f">Name (as it should appear on the schedule)<input value={name} onChange={(e) => setName(e.target.value)} /></label>}
+      <label className="f">Role
+        <select value={role} onChange={(e) => setRole(e.target.value)} disabled={self}>
+          <option value="staff">Staff (no sign-in)</option>
+          <option value="manager">Manager (signs in to edit and approve)</option>
+        </select>
+      </label>
+      {role === 'manager' && <>
+        <label className="f">Manager sign-in email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@thequarrygc.com" /></label>
+        <p className="muted small" style={{ margin: 0 }}>Then create their password in Supabase: Authentication → Users → Add user.</p>
+      </>}
+      <label className="check"><input type="checkbox" checked={onSchedule} onChange={(e) => setOnSchedule(e.target.checked)} /> Shows as a column on the schedule</label>
+      {onSchedule && <>
+        <h3 style={{ margin: '6px 0 0' }}>Scheduling rules</h3>
+        <div className="f" role="group" aria-label="Days off every week">
+          <span style={{ fontWeight: 600, fontSize: 15 }}>Days off every week</span>
+          <div className="days-pick">
+            {DOW.map((d, i) => (
+              <label key={d}><input type="checkbox" checked={daysOff.includes(i)} onChange={() => toggleDay(i)} aria-label={DOWL[i]} />{d}</label>
+            ))}
+          </div>
+        </div>
+        <label className="f">Shifts they work
+          <select value={shiftKind} onChange={(e) => setShiftKind(e.target.value)}>
+            <option value="any">Opens and closes</option>
+            <option value="open">Opens only</option>
+            <option value="close">Closes only</option>
+          </select>
+        </label>
+        {allStations.length > 0 && (
+          <div className="f" role="group" aria-label="Stations they can work">
+            <span style={{ fontWeight: 600, fontSize: 15 }}>Stations they can work <span className="muted small">(none ticked = any)</span></span>
+            <div className="days-pick">
+              {allStations.map((s) => <label key={s}><input type="checkbox" checked={okStations.includes(s)} onChange={() => toggleStation(s)} />{s}</label>)}
+            </div>
+          </div>
+        )}
+        <label className="check"><input type="checkbox" checked={equalShare} onChange={(e) => setEqualShare(e.target.checked)} /> Counts toward the equal share (Fill draft schedules them and evens out their shifts)</label>
+      </>}
+      {!isNew && !self && <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (uncheck to remove from the schedule)</label>}
+    </Modal>
+  )
+}
+
+// Fill every empty slot on future days of this month, following everyone's rules
+// and evening out shifts week by week, then across the month.
+export function FillDialog({ ctx, onClose }) {
+  const { days, types, month } = ctx
+  const max = { open: types.filter((t) => t.kind === 'open').length, mid: types.filter((t) => t.kind === 'mid').length, close: types.filter((t) => t.kind === 'close').length }
+  const minOf = (k) => (k === 'close' ? Math.min(MIN_CLOSERS, max.close) : 0)
+  const [pattern, setPattern] = useState(null)
+  const [source, setSource] = useState('')
+
+  // Start from how many opens and closes each weekday had last month (or this month so far).
+  useEffect(() => {
+    let live = true
+    ;(async () => {
+      const [y, m] = month.split('-').map(Number)
+      const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+      let p = patternFrom(days), src = `this month so far`
+      if (p.every((x) => !x)) {
+        try {
+          const prev = await must(supabase.from('days').select('*').eq('month', prevMonth))
+          p = patternFrom(prev); src = monthName(prevMonth)
+        } catch { /* fall through to defaults */ }
+      }
+      if (p.every((x) => !x)) src = 'every slot'
+      const clamp = (x) => ({ open: x.open, mid: Math.min(x.mid || 0, max.mid), close: Math.max(x.close, minOf('close')) })
+      if (live) { setPattern(p.map((x) => clamp(x || { open: max.open, mid: 0, close: max.close }))); setSource(src) }
+    })()
+    return () => { live = false }
+  }, [days, month, max.open, max.mid, max.close])
+
+  const set = (i, k, v) => setPattern((p) => p.map((x, j) => (j === i ? { ...x, [k]: Math.max(minOf(k), Math.min(max[k], +v || 0)) } : x)))
+  const T = todayIso()
+
+  return (
+    <Modal title={`Fill draft · ${monthName(month)}`} submitLabel="Fill empty slots" onClose={onClose} onSubmit={async () => {
+      if (!pattern) throw new Error('Still loading')
+      const r = fillDraft({ days, staff: ctx.allStaff, types, pattern, off: approvedOff(ctx.reqs), from: T })
+      if (r.changed.length) {
+        await must(supabase.from('days').upsert(r.changed.map((d) => ({
+          date: d.date, month: d.month, shifts: d.shifts, unfilled: d.unfilled, updated_at: new Date().toISOString(),
+        }))))
+      }
+      ctx.toast(r.short.length
+        ? `Filled ${r.filled} shifts. Nobody available for: ${shortText(r.short.slice(0, 4))}${r.short.length > 4 ? '…' : ''}`
+        : r.filled ? `Filled ${r.filled} shifts. Review the grid, then publish.` : 'Nothing to fill: every slot is already taken.')
+      ctx.reload()
+    }}>
+      <p className="muted small" style={{ margin: 0 }}>
+        Fills empty slots from today on. It never changes a shift that's already set, follows everyone's days off, shift and
+        station rules, keeps at least {MIN_CLOSERS} closers, skips approved time off, and evens out shifts week by week, then across the month.
+        Only people in the equal share are placed, so schedule anyone else (like Jenny and Shaw) first.
+      </p>
+      <div>
+        <b>Slots to fill each day</b>
+        <p className="muted small" style={{ margin: '2px 0 8px' }}>{pattern ? `Starting from ${source}. Change these when the season's staffing changes. Closes can't go below ${MIN_CLOSERS}.` : 'Loading…'}</p>
+        {pattern && (
+          <div className="pattern">
+            <span /><b className="small">Opens (max {max.open})</b><b className="small">Mids (max {max.mid})</b><b className="small">Closes ({minOf('close')}–{max.close})</b>
+            {DOWL.map((d, i) => (
+              <Fragment key={d}>
+                <span>{d}</span>
+                {['open', 'mid', 'close'].map((k) => (
+                  <input key={k} type="number" min={minOf(k)} max={max[k]} value={pattern[i][k] || 0} disabled={!max[k]}
+                    onChange={(e) => set(i, k, e.target.value)} aria-label={`${d} ${k}s`} />
+                ))}
+              </Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}

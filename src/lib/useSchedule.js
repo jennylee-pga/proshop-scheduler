@@ -1,0 +1,73 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { supabase, must } from '../supabase.js'
+import { todayIso } from './schedule.js'
+
+// Columns the public may read. Emails are only visible to signed-in managers.
+const PUBLIC_STAFF = 'id,name,role,on_schedule,active,sort'
+
+// Loads staff, shift types, the chosen month's days and recent requests,
+// and keeps them fresh with Supabase realtime plus a refetch when the tab regains focus.
+// email is the signed-in manager's email, or null for staff viewing without signing in.
+export function useSchedule(email) {
+  const [base, setBase] = useState({ loading: true, staff: [], types: [], months: [], published: {}, error: '' })
+  const [month, setMonth] = useState(null)
+  const [days, setDays] = useState(null)
+  const [reqs, setReqs] = useState([])
+  const monthRef = useRef(null)
+  monthRef.current = month
+
+  const loadBase = useCallback(async () => {
+    try {
+      const [staff, types, ms] = await Promise.all([
+        must(supabase.from('staff').select(email ? '*' : PUBLIC_STAFF).order('sort').order('name')),
+        must(supabase.from('shift_types').select('*').order('sort')),
+        // Staff only get published months back; managers get drafts too.
+        must(supabase.from('months').select('*').order('month')),
+      ])
+      const months = ms.map((r) => r.month)
+      const published = Object.fromEntries(ms.map((r) => [r.month, r.published]))
+      setBase({ loading: false, staff, types, months, published, error: '' })
+      const now = todayIso().slice(0, 7)
+      setMonth((m) => (m && months.includes(m) ? m : months.includes(now) ? now : months[months.length - 1] || null))
+    } catch (e) {
+      setBase((b) => ({ ...b, loading: false, error: e.message }))
+    }
+  }, [email])
+
+  const loadDays = useCallback(async (m) => {
+    if (!m) { setDays([]); return }
+    try {
+      const rows = await must(supabase.from('days').select('*').eq('month', m).order('date'))
+      if (monthRef.current === m) setDays(rows)
+    } catch (e) {
+      setBase((b) => ({ ...b, error: e.message }))
+    }
+  }, [])
+
+  const loadReqs = useCallback(async () => {
+    try {
+      setReqs(await must(supabase.from('requests').select('*').order('created_at', { ascending: false }).limit(200)))
+    } catch { /* requests are secondary; keep the last list */ }
+  }, [])
+
+  useEffect(() => { loadBase(); loadReqs() }, [loadBase, loadReqs])
+  useEffect(() => { setDays(null); loadDays(month) }, [month, loadDays])
+
+  useEffect(() => {
+    const ch = supabase
+      .channel('schedule-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'days' }, () => loadDays(monthRef.current))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, () => loadReqs())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'months' }, () => { loadBase(); loadDays(monthRef.current) })
+      .subscribe()
+    const onVis = () => {
+      if (document.visibilityState === 'visible') { loadBase(); loadDays(monthRef.current); loadReqs() }
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => { supabase.removeChannel(ch); document.removeEventListener('visibilitychange', onVis) }
+  }, [loadBase, loadDays, loadReqs])
+
+  const reload = useCallback(() => { loadBase(); loadDays(monthRef.current); loadReqs() }, [loadBase, loadDays, loadReqs])
+
+  return { ...base, month, setMonth, days, reqs, reload }
+}

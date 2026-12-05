@@ -1,0 +1,169 @@
+// Scheduling rules, fairness counts and the "Fill draft" helper. No network calls here.
+import { DOW, DOWL, fmt, hasShifts, info, iso, kind, pd, slotNum, stationOf, working } from './schedule.js'
+
+export const MIN_CLOSERS = 4
+export const MAX_AT_LUNCH = 2
+
+// Short tag for a column header, e.g. "Opens · Sun off".
+export function ruleTag(p) {
+  if (!p) return ''
+  const t = []
+  if (p.shift_kind === 'open') t.push('Opens')
+  if (p.shift_kind === 'close') t.push('Closes')
+  if ((p.stations || []).length) t.push(p.stations.join('/'))
+  if ((p.days_off || []).length) t.push([...p.days_off].sort().map((d) => DOW[d]).join('/') + ' off')
+  return t.join(' · ')
+}
+
+// Approved time off as a Set of "date|name".
+export const approvedOff = (reqs) =>
+  new Set((reqs || []).filter((r) => r.type === 'timeoff' && r.status === 'approved').map((r) => `${r.date}|${r.from_staff}`))
+
+// Reasons a person shouldn't work this label on this day. Empty array = fine.
+// st = the shift's stations that day ({ am, pm }), to check people limited to certain stations.
+export function ruleBreaks(p, date, label, off, st) {
+  if (!p || !working(label)) return []
+  const out = []
+  const dow = pd(date).getDay()
+  if ((p.days_off || []).includes(dow)) out.push(`${p.name} has ${DOWL[dow]}s off`)
+  if (p.shift_kind === 'open' && kind(label) !== 'open') out.push(`${p.name} works opens only`)
+  if (p.shift_kind === 'close' && kind(label) !== 'close') out.push(`${p.name} works closes only`)
+  if (off?.has(`${date}|${p.name}`)) out.push(`${p.name} has approved time off`)
+  const ok = p.stations || []
+  if (ok.length && st && [st.am, st.pm].some((s) => s && !ok.includes(s))) out.push(`${p.name} only works ${ok.join(' or ')}`)
+  return out
+}
+
+// Rule problems on one day, in the same shape as issues() in schedule.js:
+// personal rules, too few closers, and too many people at lunch at the same time.
+export function ruleIssues(d, byName, off, types) {
+  if (d.closed || !hasShifts(d)) return []
+  const out = Object.entries(d.shifts || {}).flatMap(([n, l]) =>
+    ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l)).map((msg) => ({ t: 'rule', msg: `${msg}, but is on ${l}`, who: [n] })))
+  const ls = Object.entries(d.shifts).filter(([, l]) => working(l))
+  if (!ls.length) return out
+  const closers = ls.filter(([, l]) => kind(l) === 'close').length
+  if (closers < MIN_CLOSERS) out.push({ t: 'closers', msg: `Only ${closers} closer${closers === 1 ? '' : 's'} (need at least ${MIN_CLOSERS})` })
+  const lunch = {}
+  for (const [n, l] of ls) { const t = info(types, l).lunch; if (t) (lunch[t] = lunch[t] || []).push(n) }
+  for (const [t, ns] of Object.entries(lunch)) if (ns.length > MAX_AT_LUNCH) out.push({ t: 'lunch', msg: `${ns.length} people at lunch at ${t}: ${ns.join(', ')}`, who: ns })
+  return out
+}
+
+// Weeks run Monday to Sunday. Key = the Monday's date.
+export function weekKey(date) {
+  const d = pd(date)
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  return iso(d)
+}
+
+// Shift counts per person, per week and for the month.
+// lo/hi = the fair range for people in the equal share (everyone within one shift of the average).
+export function fairness(days, people) {
+  const share = people.filter((p) => p.equal_share !== false).map((p) => p.name)
+  const tally = (ds) => {
+    const counts = Object.fromEntries(people.map((p) => [p.name, 0]))
+    for (const d of ds) if (!d.closed) for (const [n, l] of Object.entries(d.shifts || {})) if (n in counts && working(l)) counts[n]++
+    const avg = share.length ? share.reduce((a, n) => a + counts[n], 0) / share.length : 0
+    return { counts, lo: Math.floor(avg), hi: Math.ceil(avg) }
+  }
+  const groups = []
+  for (const d of days) {
+    const k = weekKey(d.date)
+    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, days: [] })
+    groups[groups.length - 1].days.push(d)
+  }
+  const weeks = groups.map((g) => ({ key: g.key, last: g.days[g.days.length - 1].date, ...tally(g.days) }))
+  const uneven = (t) => share.filter((n) => t.counts[n] < t.lo || t.counts[n] > t.hi)
+  return { share, weeks, month: tally(days), uneven }
+}
+
+// Typical opens/closes per weekday in a set of days (most common count), for the Fill draft defaults.
+export function patternFrom(days) {
+  const seen = Array.from({ length: 7 }, () => ({}))
+  for (const d of days) {
+    if (d.closed || !hasShifts(d)) continue
+    const ls = Object.values(d.shifts).filter(working)
+    if (!ls.length) continue
+    const k = ['open', 'mid', 'close'].map((x) => ls.filter((l) => kind(l) === x).length).join('/')
+    const s = seen[pd(d.date).getDay()]
+    s[k] = (s[k] || 0) + 1
+  }
+  return seen.map((s) => {
+    const best = Object.entries(s).sort((a, b) => b[1] - a[1])[0]
+    if (!best) return null
+    const [o, m, c] = best[0].split('/').map(Number)
+    return { open: o, mid: m, close: c }
+  })
+}
+
+// Fill empty slots on future days. Never changes a cell that's already a shift.
+// Only people in the equal share are placed; everyone else (e.g. Jenny, Shaw) is scheduled by hand.
+// Picks whoever has the fewest shifts that week, then that month, then didn't work the day before.
+export function fillDraft({ days, staff, types, pattern, off, from }) {
+  const people = staff.filter((p) => p.active && p.on_schedule)
+  const pool = people.filter((p) => p.equal_share !== false)
+  const labels = (k) => types.filter((t) => t.kind === k).sort((a, b) => (a.sort ?? slotNum(a.label)) - (b.sort ?? slotNum(b.label))).map((t) => t.label)
+  const opens = labels('open'), mids = labels('mid'), closes = labels('close')
+
+  const week = {}, month = {}
+  const bump = (n, wk) => { month[n] = (month[n] || 0) + 1; week[wk + n] = (week[wk + n] || 0) + 1 }
+  for (const d of days) if (!d.closed) for (const [n, l] of Object.entries(d.shifts || {})) if (working(l)) bump(n, weekKey(d.date))
+
+  const changed = [], short = []
+  const cur = Object.fromEntries(days.map((d) => [d.date, d]))
+  const dayBefore = (date) => { const x = pd(date); x.setDate(x.getDate() - 1); return cur[iso(x)] }
+  let filled = 0
+
+  const todo = days.filter((d) => !d.closed && hasShifts(d) && d.date >= from)
+  // Within each week, fill the hardest-to-staff days first (e.g. Sundays, when the opens-only
+  // people are off), so the people with fewer available days aren't crowded out by the end of the week.
+  const room = (d) => {
+    const want = pattern[pd(d.date).getDay()] || { open: 0, mid: 0, close: 0 }
+    const free = pool.filter((p) => !working((d.shifts || {})[p.name]) &&
+      ['Open', 'Mid', 'Close'].some((l) => !ruleBreaks(p, d.date, l, off).length))
+    return free.length - (want.open + (want.mid || 0) + want.close)
+  }
+  todo.sort((a, b) => weekKey(a.date).localeCompare(weekKey(b.date)) || room(a) - room(b) || a.date.localeCompare(b.date))
+
+  for (const d of todo) {
+    const dow = pd(d.date).getDay(), want = pattern[dow] || { open: 0, mid: 0, close: 0 }
+    const shifts = { ...Object.fromEntries(people.map((p) => [p.name, 'OFF'])), ...d.shifts }
+    const taken = new Set(Object.values(shifts).filter(working))
+    const unfilled = new Set(d.unfilled || [])
+    const wk = weekKey(d.date)
+    const prev = dayBefore(d.date)
+    let touched = false
+
+    // Closes and mids first: opens-only people can't take them, so this leaves the opens for them.
+    const need = [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)].filter((l) => !taken.has(l))
+    for (const l of need) {
+      const st = stationOf(types, d, l)
+      const cands = pool.filter((p) => !working(shifts[p.name]) && !ruleBreaks(p, d.date, l, off, st).length)
+      if (!cands.length) { short.push({ date: d.date, label: l }); if (!unfilled.has(l)) { unfilled.add(l); touched = true }; continue }
+      const worked = (p) => (prev && working((prev.shifts || {})[p.name]) ? 1 : 0)
+      cands.sort((a, b) => (week[wk + a.name] || 0) - (week[wk + b.name] || 0)
+        || (month[a.name] || 0) - (month[b.name] || 0)
+        || worked(a) - worked(b)
+        || (a.sort || 0) - (b.sort || 0))
+      // People limited to certain shifts or stations have fewer chances, so they get first pick
+      // of a slot they can work unless they're already ahead of the person who'd get it.
+      const top = cands[0]
+      const limited = (p) => p.shift_kind !== 'any' || (p.stations || []).length > 0
+      const best = cands.find((p) => limited(p) &&
+        (week[wk + p.name] || 0) <= (week[wk + top.name] || 0) &&
+        (month[p.name] || 0) <= (month[top.name] || 0) + (p.stations?.length ? 0 : 1)) || top
+      shifts[best.name] = l
+      unfilled.delete(l)
+      bump(best.name, wk)
+      filled++; touched = true
+    }
+    const row = { ...d, shifts, unfilled: [...unfilled] }
+    cur[d.date] = row
+    if (touched) changed.push(row)
+  }
+  changed.sort((a, b) => a.date.localeCompare(b.date))
+  return { changed, filled, short }
+}
+
+export const shortText = (short) => short.map((s) => `${fmt(s.date)} ${s.label}`).join(', ')

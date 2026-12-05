@@ -1,0 +1,200 @@
+import { Fragment, useState } from 'react'
+import { supabase, must } from '../supabase.js'
+import { DOW, byDay, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
+import { downloadExcel } from '../lib/excel.js'
+import { approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag } from '../lib/rules.js'
+
+export default function MonthGrid({ ctx }) {
+  const { days, gridStaff, types, me, isManager, month } = ctx
+  const T = todayIso()
+  if (!days.length) return <><p className="muted">No days in this month yet.</p>{isManager && <ManagerTools ctx={ctx} />}</>
+
+  const byName = Object.fromEntries(ctx.allStaff.map((s) => [s.name, s]))
+  const off = approvedOff(ctx.reqs)
+  // Rules and fairness are for whoever builds the schedule, so only managers see them.
+  const all = days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types) : [])].map((i) => ({ d, i })))
+  const fair = isManager ? fairness(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : null
+  const unevenWeeks = fair ? fair.weeks.filter((w) => fair.uneven(w).length) : []
+  const unevenMonth = fair ? fair.uneven(fair.month) : []
+  const weekEnd = fair ? Object.fromEntries(fair.weeks.map((w) => [w.last, w])) : {}
+  const goDay = (date) => { ctx.setCur(date); ctx.go('day') }
+  const firstOf = (k) => byDay(types).filter((t) => t.kind === k)
+  const legendKinds = [['open', 'O', 'Open'], ['mid', 'M', 'Mid'], ['close', 'C', 'Close']]
+    .map(([k, c, name]) => { const ts = firstOf(k); return ts.length ? { k, name, range: `${code(ts[0].label)}–${code(ts[ts.length - 1].label)}`, i: info(types, ts[0].label) } : null })
+    .filter(Boolean)
+
+  return (
+    <>
+      <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+        <h2>{monthName(month)}</h2>
+        <div className="row-flex">
+          <span className="muted small">{isManager ? 'Tap any cell to change a shift.' : 'Tap a date to see that day.'}</span>
+          <ExcelButton ctx={ctx} />
+          <button className="btn sm" type="button" disabled={!ctx.published} title={ctx.published ? 'Every shift as a calendar event' : 'Publish the month to download it'}
+            onClick={() => downloadFile(`Pro Shop Schedule - ${monthName(month)}.ics`, monthIcsText(days, types, gridStaff, month), 'text/calendar')}>Download calendar</button>
+        </div>
+      </div>
+      {isManager && <PublishBar ctx={ctx} />}
+      {all.length ? (
+        <div className="warn">
+          <b>{all.length} thing{all.length > 1 ? 's' : ''} to fix</b>
+          <ul>{all.map((x, k) => (
+            <li key={k}><button type="button" className="linkish" onClick={() => goDay(x.d.date)}>{fmt(x.d.date)}</button>: {x.i.msg}</li>
+          ))}</ul>
+        </div>
+      ) : <p className="muted">No double-bookings{isManager ? ', rule breaks' : ''} or uncovered shifts. Nice.</p>}
+      {fair && (unevenWeeks.length || unevenMonth.length) ? (
+        <div className="note">
+          <b>Shift counts aren't even yet.</b>{' '}
+          {unevenWeeks.length > 0 && <>Uneven weeks: {unevenWeeks.map((w) => `week of ${fmt(w.key)}`).join(', ')}. </>}
+          {unevenMonth.length > 0 && <>For the month, {unevenMonth.join(', ')} {unevenMonth.length > 1 ? 'are' : 'is'} outside {fair.month.lo}–{fair.month.hi}.</>}
+          {' '}See the highlighted counts in the grid.
+        </div>
+      ) : null}
+
+      <div className="legend">
+        {legendKinds.map((x) => <span key={x.k} className="row-flex" style={{ gap: 6 }}><span className={`chip k-${x.k}`}>{x.range}</span> {x.name} {x.i.start}–{x.i.end}</span>)}
+        <span className="k-off">· = off</span>
+        <span className="dup-key">red box</span> = conflict
+        {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule</>}
+      </div>
+
+      <div className="scroll">
+        <table className="g">
+          <thead>
+            <tr>
+              <th className="d">Date</th>
+              {gridStaff.map((n) => {
+                const tag = isManager ? ruleTag(byName[n]) : ''
+                return <th key={n} className={n === me.name ? 'me-col' : ''}>{n}{tag && <small className="rtag">{tag}</small>}</th>
+              })}
+              <th>Events</th>
+            </tr>
+          </thead>
+          <tbody>
+            {days.map((d) => {
+              const dd = pd(d.date), we = dd.getDay() === 0 || dd.getDay() === 6
+              const flagged = new Set(issues(d).filter((i) => i.t !== 'open').flatMap((i) => i.who || []))
+              const wk = weekEnd[d.date]
+              return (
+                <Fragment key={d.date}>
+                <tr className={`${we ? 'we' : ''}${d.date === T ? ' tdy' : ''}`}>
+                  <th className="d"><button type="button" className="linkish" onClick={() => goDay(d.date)}>{DOW[dd.getDay()]} {dd.getDate()}</button></th>
+                  {d.closed || !hasShifts(d)
+                    ? <td className="span" colSpan={gridStaff.length}>{d.banner || 'Closed'}</td>
+                    : gridStaff.map((n) => {
+                      const l = (d.shifts || {})[n] || 'OFF'
+                      const rb = isManager ? ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l)) : []
+                      return (
+                        <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}`}>
+                          <button type="button" tabIndex={isManager ? 0 : -1} title={`${n}: ${working(l) ? l : 'Off'}${rb.length ? ` (${rb.join('; ')})` : ''}`}
+                            onClick={isManager ? () => ctx.openCell(d.date, n) : undefined}>{code(l)}</button>
+                        </td>
+                      )
+                    })}
+                  <td className="evs">{(d.events || []).join(', ')}</td>
+                </tr>
+                {wk && <CountRow label="Week" t={wk} fair={fair} gridStaff={gridStaff} />}
+                </Fragment>
+              )
+            })}
+          </tbody>
+          {fair && <tfoot><CountRow label="Month" t={fair.month} fair={fair} gridStaff={gridStaff} /></tfoot>}
+        </table>
+      </div>
+      <p className="muted small">Lunch order: {byDay(types).filter((t) => t.lunch).map((t) => `${code(t.label)} ${short(t.lunch)}`).join(' · ')}</p>
+      {isManager && <ManagerTools ctx={ctx} />}
+    </>
+  )
+}
+
+function ExcelButton({ ctx }) {
+  const [busy, setBusy] = useState(false)
+  if (!ctx.published) return <button className="btn sm" type="button" disabled title="Publish the month to download it">Download Excel</button>
+  async function go() {
+    setBusy(true)
+    try { await downloadExcel({ month: ctx.month, days: ctx.days, gridStaff: ctx.gridStaff, types: ctx.types }) }
+    catch (e) { ctx.toast(`Couldn't make the file: ${e.message}`) }
+    finally { setBusy(false) }
+  }
+  return <button className="btn sm" type="button" disabled={busy} onClick={go}>{busy ? 'Preparing…' : 'Download Excel'}</button>
+}
+
+// Shifts each person works in a week or the month. Out-of-range counts are highlighted.
+function CountRow({ label, t, fair, gridStaff }) {
+  const bad = new Set(fair.uneven(t))
+  return (
+    <tr className="cnt">
+      <th className="d">{label}</th>
+      {gridStaff.map((n) => {
+        const inShare = fair.share.includes(n)
+        const cls = !inShare ? 'na' : t.counts[n] < t.lo ? 'lo' : t.counts[n] > t.hi ? 'hi' : ''
+        return <td key={n} className={cls} title={!inShare ? 'Not in the equal share' : bad.has(n) ? `Fair range is ${t.lo}–${t.hi}` : ''}>{t.counts[n]}</td>
+      })}
+      <td className="evs">even = {t.lo === t.hi ? t.lo : `${t.lo}–${t.hi}`} each</td>
+    </tr>
+  )
+}
+
+function PublishBar({ ctx }) {
+  const [busy, setBusy] = useState(false)
+  async function setPublished(v) {
+    setBusy(true)
+    try {
+      await must(supabase.from('months').upsert({ month: ctx.month, published: v }))
+      ctx.toast(v ? `${monthName(ctx.month)} is now visible to staff` : `${monthName(ctx.month)} is hidden from staff`)
+      ctx.reload()
+    } catch (e) { ctx.toast(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <div className={`pubbar${ctx.published ? '' : ' draft'}`}>
+      <span>{ctx.published ? <><b>Published.</b> Staff can see this month.</> : <><b>Draft.</b> Staff can't see this month yet.</>}</span>
+      <div className="row-flex">
+        <button className="btn sm" type="button" onClick={ctx.openFill}>Fill draft…</button>
+        {ctx.published
+          ? <button className="btn sm ghost" type="button" disabled={busy} onClick={() => setPublished(false)}>Unpublish</button>
+          : <button className="btn sm pri" type="button" disabled={busy} onClick={() => setPublished(true)}>Publish</button>}
+      </div>
+    </div>
+  )
+}
+
+function ManagerTools({ ctx }) {
+  const [m, setM] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function createMonth() {
+    if (!/^\d{4}-\d{2}$/.test(m)) { ctx.toast('Pick a month first'); return }
+    setBusy(true)
+    try {
+      await must(supabase.rpc('create_month', { p_month: m }))
+      ctx.toast(`${monthName(m)} created`)
+      ctx.setMonth(m); ctx.reload()
+    } catch (e) { ctx.toast(e.message) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="cols" style={{ marginTop: 20 }}>
+      <div className="card">
+        <h3>Staff</h3>
+        <p className="muted small">Tap a name to set their rules (days off, opens or closes only, equal share), make them a manager, or remove them. ★ = manager.</p>
+        <div className="row-flex">
+          {ctx.allStaff.map((s) => (
+            <button key={s.id} type="button" className={`ev evbtn${s.active ? '' : ' noemail'}`} onClick={() => ctx.openStaff(s)}>
+              {s.name}{s.role === 'manager' ? ' ★' : ''}{!s.active ? ' (removed)' : ''}
+            </button>
+          ))}
+        </div>
+        <button className="btn" type="button" style={{ marginTop: 10 }} onClick={() => ctx.openStaff(null)}>Add a person</button>
+      </div>
+      <div className="card">
+        <h3>Start a new month</h3>
+        <p className="muted small">Creates every day of the month with everyone off, ready to fill in from the grid.</p>
+        <div className="row-flex">
+          <input className="inp" type="month" value={m} onChange={(e) => setM(e.target.value)} aria-label="Month to create" />
+          <button className="btn" type="button" disabled={busy} onClick={createMonth}>{busy ? 'Creating…' : 'Create'}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
