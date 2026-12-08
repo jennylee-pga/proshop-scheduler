@@ -34,7 +34,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types }) {
   ws.getRow(1).height = 28
   ws.mergeCells(2, 1, 2, nCols)
   Object.assign(ws.getCell(2, 1), {
-    value: [o && `Opens ${o.start_time}–${o.end_time}`, m && `Mids ${m.start_time}–${m.end_time}`, c && `Closes ${c.start_time}–${c.end_time}`, 'Lunch times are listed below the schedule'].filter(Boolean).join('   ·   '),
+    value: [o && `Opens ${o.start_time}–${o.end_time}`, m && `Mids ${m.start_time}–${m.end_time}`, c && `Closes ${c.start_time}–${c.end_time}`, ...types.filter((t) => t.lead).map((t) => `${t.label}: ${t.lead.toLowerCase()}`), 'Lunch times are listed below the schedule'].filter(Boolean).join('   ·   '),
     font: { size: 11, color: { argb: C.mut } },
   })
   ws.getRow(2).height = 20

@@ -1,5 +1,5 @@
 import Chip from '../components/Chip.jsx'
-import { DOW, code, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, monthName, pd, slotNum, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
+import { DOW, code, leadOf, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, monthName, pd, slotNum, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
 
 export default function MyShifts({ ctx }) {
   const { me, days, types, month } = ctx
@@ -124,6 +124,7 @@ function Hero({ ctx, next, ahead, totalHours, offs, onCopy }) {
           <span className="cond hero-time">{i.start} – {i.end}</span>
         </div>
         {(() => { const s = stationOf(types, d, next.l); return s.am ? <p style={{ margin: '10px 0 0' }}><b>{s.am}</b>{s.pm && s.pm !== s.am ? <> until lunch, then <b>{s.pm}</b></> : null}</p> : null })()}
+        {leadOf(types, next.l) && <p style={{ margin: '10px 0 0' }}>You run the <b>{leadOf(types, next.l).toLowerCase()}</b></p>}
         <p style={{ margin: '6px 0 0' }}>
           {i.lunch ? <>Lunch at <b>{i.lunch}</b></> : 'No lunch slot assigned'}
           {(d.events || []).length > 0 && ` · ${d.events.join(', ')}`}

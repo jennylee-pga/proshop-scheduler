@@ -28,10 +28,18 @@ export const slotNum = (l) => +((/\d+/.exec(l || '') || [99])[0])
 export const code = (l) => (!working(l) ? '·' : { open: 'O', mid: 'M', close: 'C' }[kind(l)] + ((/\d+/.exec(l) || [''])[0]))
 
 // Shift types in the order of the day: opens, then mids, then closes.
+// The duty that comes with a shift, e.g. "Opening procedure" for Open 1.
+export const leadOf = (types, l) => (types || []).find((t) => t.label === l)?.lead || ''
+
 export const byDay = (types) => [...types].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || (a.sort || 0) - (b.sort || 0))
+
+// Stations are switched off for now: shifts just show their number (O1, C6), which also sets lunch order.
+// The station data stays in the database; set this to true to bring stations back everywhere.
+export const SHOW_STATIONS = false
 
 // Where a shift works before and after lunch on a given day (a one-day change wins over the default).
 export function stationOf(types, d, l) {
+  if (!SHOW_STATIONS) return { am: '', pm: '' }
   const o = (d?.stations || {})[l]
   const t = types.find((x) => x.label === l)
   return { am: o?.am ?? t?.station_am ?? '', pm: o?.pm ?? t?.station_pm ?? '' }
@@ -39,6 +47,7 @@ export function stationOf(types, d, l) {
 export const stationText = (s) => (s.am && s.pm && s.am !== s.pm ? `${s.am} → ${s.pm}` : s.am || s.pm || '')
 // Every station named in the shift types, in order of first appearance through the day.
 export function stationList(types) {
+  if (!SHOW_STATIONS) return []
   const out = []
   for (const t of byDay(types)) for (const s of [t.station_am, t.station_pm]) if (s && !out.includes(s)) out.push(s)
   return out

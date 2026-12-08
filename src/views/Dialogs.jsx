@@ -79,7 +79,7 @@ export function CellDialog({ ctx, date, name, onClose }) {
   const [am, setAm] = useState(stationOf(ctx.types, d, cur).am)
   const [pm, setPm] = useState(stationOf(ctx.types, d, cur).pm)
   const pickShift = (l) => { setV(l); const s = stationOf(ctx.types, d, l); setAm(s.am); setPm(s.pm) }
-  const why = (o) => ruleBreaks(person, date, o, off, o === v ? { am, pm } : stationOf(ctx.types, d, o))
+  const why = (o) => ruleBreaks(person, date, o, off, o === v ? { am, pm } : stationOf(ctx.types, d, o), ctx.types)
   return (
     <Modal title={`${name} · ${fmt(date, true)}`} onClose={onClose} onSubmit={async () => {
       if (v !== cur) await must(supabase.rpc('set_shift', { p_date: date, p_name: name, p_label: v }))
@@ -151,6 +151,7 @@ export function StaffDialog({ ctx, person, onClose }) {
   const [shiftKind, setShiftKind] = useState(person?.shift_kind || 'any')
   const [equalShare, setEqualShare] = useState(person ? person.equal_share !== false : true)
   const [okStations, setOkStations] = useState(person?.stations || [])
+  const [canLead, setCanLead] = useState(person ? person.can_lead !== false : true)
   const allStations = stationList(ctx.types)
   const toggleStation = (s) => setOkStations((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]))
   const toggleDay = (d) => setDaysOff((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
@@ -161,7 +162,7 @@ export function StaffDialog({ ctx, person, onClose }) {
       const mail = email.trim().toLowerCase()
       if (role === 'manager' && !mail) throw new Error('Managers need a sign-in email')
       const row = { email: role === 'manager' ? mail : null, role, on_schedule: onSchedule, active,
-        days_off: daysOff, shift_kind: shiftKind, equal_share: equalShare, stations: okStations }
+        days_off: daysOff, shift_kind: shiftKind, equal_share: equalShare, stations: okStations, can_lead: canLead }
       if (isNew) {
         if (!name.trim()) throw new Error('Enter a name')
         const maxSort = Math.max(0, ...ctx.staff.map((s) => s.sort || 0))
@@ -202,6 +203,7 @@ export function StaffDialog({ ctx, person, onClose }) {
             <option value="close">Closes only</option>
           </select>
         </label>
+        <label className="check"><input type="checkbox" checked={canLead} onChange={(e) => setCanLead(e.target.checked)} /> Can run the opening or closing procedure (Open 1 / Close 10)</label>
         {allStations.length > 0 && (
           <div className="f" role="group" aria-label="Stations they can work">
             <span style={{ fontWeight: 600, fontSize: 15 }}>Stations they can work <span className="muted small">(none ticked = any)</span></span>

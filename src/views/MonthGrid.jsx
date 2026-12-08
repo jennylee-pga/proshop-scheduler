@@ -57,6 +57,7 @@ export default function MonthGrid({ ctx }) {
         <span className="k-off">· = off</span>
         <span className="dup-key">red box</span> = conflict
         {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule</>}
+        {types.filter((t) => t.lead).map((t) => <span key={t.label}><b>{code(t.label)}</b> runs the {t.lead.toLowerCase()}</span>)}
       </div>
 
       <div className="scroll">
@@ -84,7 +85,7 @@ export default function MonthGrid({ ctx }) {
                     ? <td className="span" colSpan={gridStaff.length}>{d.banner || 'Closed'}</td>
                     : gridStaff.map((n) => {
                       const l = (d.shifts || {})[n] || 'OFF'
-                      const rb = isManager ? ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l)) : []
+                      const rb = isManager ? ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l), types) : []
                       return (
                         <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}`}>
                           <button type="button" tabIndex={isManager ? 0 : -1} title={`${n}: ${working(l) ? l : 'Off'}${rb.length ? ` (${rb.join('; ')})` : ''}`}

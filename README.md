@@ -15,7 +15,7 @@ The total setup takes about 20 minutes, with no coding.
 2. When the project is ready, open **SQL Editor → New query**.
 3. Open `supabase/schema.sql` from this folder, paste the whole thing in, and click **Run**. It should say "Success".
 4. Make a new query, paste in all of `supabase/seed.sql`, and click **Run**. This loads your 14 staff, the shift times and lunch slots, and the December 2026 schedule.
-5. Make a new query, paste in all of `supabase/managers.sql`, and click **Run**. This marks JLee (Jenny), STaylor (Shaw) and EKeeler as the managers. Then do the same with `supabase/rules.sql` (standing scheduling rules) and `supabase/stations.sql` (mid shifts and stations).
+5. Make a new query, paste in all of `supabase/managers.sql`, and click **Run**. This marks JLee (Jenny), STaylor (Shaw) and EKeeler as the managers. Then do the same with `supabase/rules.sql` (standing scheduling rules) `supabase/stations.sql` (mid shifts and stations) and `supabase/leads.sql` (who can take Open 1 and Close 10).
 6. **Create the manager passwords.** Open **Authentication → Users → Add user → Create new user**. Enter the manager's email and a password, tick **Auto Confirm User**, and click **Create user**. Do this for each of the three emails. To reset a password later, delete the user here and create it again.
 7. **Turn off sign-ups.** Open **Authentication → Sign In / Providers** and switch off **Allow new users to sign up**. This keeps anyone else from creating an account.
 8. Click **Connect** at the top of the project and copy two values for the next step:
@@ -81,11 +81,13 @@ These rules are enforced by the database (Supabase row-level security), not just
 
 **Printing or sharing:** on a published month, the Month tab has **Download Excel** and **Download calendar** buttons (staff and managers). The Excel file prints landscape on one page, with shift times and lunch order at the bottom. The calendar file (.ics) has one event per shift, titled with the person's name and timed from the shift (e.g. Open 1 = 6:00 AM–2:00 PM), plus all-day events for tournaments and closures.
 
-**Shifts and stations:** opens run 6:00–2:00, mids 8:00–4:00 and closes 9:00–5:30. Each shift number has a station before lunch and a different one after lunch (Table Editor → `shift_types`, columns `station_am` and `station_pm`). Lunches go out two at a time, 45 minutes apart. To change a station for one day only, tap that person's cell on the grid. The Day tab shows who is at each station, and the Excel download has a *Stations* tab.
+**Shifts:** opens run 6:00–2:00, mids 8:00–4:00 and closes 9:00–5:30. The shift number sets lunch order: lunches go out two at a time, 45 minutes apart. **O1 runs the golf shop opening procedure and C10 runs the closing procedure**; anyone unticked for "Can run the opening or closing procedure" (Jeremy and Abelino) is never placed on them.
 
-**Checks on every day:** at least 4 closers, no more than 2 people at lunch at the same time, and everyone's personal rules. Anything off shows up under "things to fix".
+**Stations are switched off for now.** The station setup is still saved (`shift_types.station_am` / `station_pm`). To bring stations back, set `SHOW_STATIONS = true` in `src/lib/schedule.js` and rebuild.
 
-**Scheduling rules** (Month tab → Staff → tap a name): days off every week, opens only / closes only, which stations they can work, and whether they count toward the equal share. Current rules: Jeremy and Abelino work opens only, at the cart barn and staging only (Open 1 and Open 3), with Sundays off; Shaw has Wednesdays off; Jenny and Shaw aren't in the equal share.
+**Checks on every day:** at least 4 closers, no more than 2 people at lunch at the same time, nobody on O1 or C10 who can't run those procedures, and everyone's personal rules. Anything off shows up under "things to fix".
+
+**Scheduling rules** (Month tab → Staff → tap a name): days off every week, opens only / closes only, which stations they can work, and whether they count toward the equal share. Current rules: Jeremy and Abelino work opens only, never O1 or C10, with Sundays off; Shaw has Wednesdays off; Jenny and Shaw aren't in the equal share.
 
 ## Changing shift times or lunch slots
 
@@ -106,7 +108,8 @@ supabase/schema.sql    tables, security rules, approval logic, live updates
 supabase/seed.sql      staff, shift times, December 2026 schedule
 supabase/managers.sql  which emails are managers
 supabase/rules.sql     standing scheduling rules (days off, opens/closes only, equal share)
-supabase/stations.sql  mid shifts and the station for each shift number
+supabase/stations.sql  mid shifts and the station for each shift number (stations hidden for now)
+supabase/leads.sql     O1 / C10 lead shifts and who can't take them
 src/App.jsx            manager sign-in, name picker, header, tabs
 src/views/             My shifts, Day, Month, Requests, Login, dialogs
 src/lib/               date and shift helpers, rules and Fill draft, data loading and live updates

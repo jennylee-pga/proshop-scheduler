@@ -1,5 +1,5 @@
 // Scheduling rules, fairness counts and the "Fill draft" helper. No network calls here.
-import { DOW, DOWL, fmt, hasShifts, info, iso, kind, pd, slotNum, stationOf, working } from './schedule.js'
+import { DOW, DOWL, SHOW_STATIONS, fmt, hasShifts, info, iso, kind, leadOf, pd, slotNum, stationOf, working } from './schedule.js'
 
 export const MIN_CLOSERS = 4
 export const MAX_AT_LUNCH = 2
@@ -10,7 +10,8 @@ export function ruleTag(p) {
   const t = []
   if (p.shift_kind === 'open') t.push('Opens')
   if (p.shift_kind === 'close') t.push('Closes')
-  if ((p.stations || []).length) t.push(p.stations.join('/'))
+  if (p.can_lead === false) t.push('No O1/C10')
+  if (SHOW_STATIONS && (p.stations || []).length) t.push(p.stations.join('/'))
   if ((p.days_off || []).length) t.push([...p.days_off].sort().map((d) => DOW[d]).join('/') + ' off')
   return t.join(' · ')
 }
@@ -21,7 +22,8 @@ export const approvedOff = (reqs) =>
 
 // Reasons a person shouldn't work this label on this day. Empty array = fine.
 // st = the shift's stations that day ({ am, pm }), to check people limited to certain stations.
-export function ruleBreaks(p, date, label, off, st) {
+// types = shift types, to check lead shifts (Open 1 runs opening, Close 10 runs closing).
+export function ruleBreaks(p, date, label, off, st, types) {
   if (!p || !working(label)) return []
   const out = []
   const dow = pd(date).getDay()
@@ -29,6 +31,8 @@ export function ruleBreaks(p, date, label, off, st) {
   if (p.shift_kind === 'open' && kind(label) !== 'open') out.push(`${p.name} works opens only`)
   if (p.shift_kind === 'close' && kind(label) !== 'close') out.push(`${p.name} works closes only`)
   if (off?.has(`${date}|${p.name}`)) out.push(`${p.name} has approved time off`)
+  const lead = leadOf(types, label)
+  if (lead && p.can_lead === false) out.push(`${p.name} doesn't run the ${lead.toLowerCase()} (${label})`)
   const ok = p.stations || []
   if (ok.length && st && [st.am, st.pm].some((s) => s && !ok.includes(s))) out.push(`${p.name} only works ${ok.join(' or ')}`)
   return out
@@ -39,7 +43,7 @@ export function ruleBreaks(p, date, label, off, st) {
 export function ruleIssues(d, byName, off, types) {
   if (d.closed || !hasShifts(d)) return []
   const out = Object.entries(d.shifts || {}).flatMap(([n, l]) =>
-    ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l)).map((msg) => ({ t: 'rule', msg: `${msg}, but is on ${l}`, who: [n] })))
+    ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l), types).map((msg) => ({ t: 'rule', msg: `${msg}, but is on ${l}`, who: [n] })))
   const ls = Object.entries(d.shifts).filter(([, l]) => working(l))
   if (!ls.length) return out
   const closers = ls.filter(([, l]) => kind(l) === 'close').length
@@ -139,7 +143,7 @@ export function fillDraft({ days, staff, types, pattern, off, from }) {
     const need = [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)].filter((l) => !taken.has(l))
     for (const l of need) {
       const st = stationOf(types, d, l)
-      const cands = pool.filter((p) => !working(shifts[p.name]) && !ruleBreaks(p, d.date, l, off, st).length)
+      const cands = pool.filter((p) => !working(shifts[p.name]) && !ruleBreaks(p, d.date, l, off, st, types).length)
       if (!cands.length) { short.push({ date: d.date, label: l }); if (!unfilled.has(l)) { unfilled.add(l); touched = true }; continue }
       const worked = (p) => (prev && working((prev.shifts || {})[p.name]) ? 1 : 0)
       cands.sort((a, b) => (week[wk + a.name] || 0) - (week[wk + b.name] || 0)
@@ -149,10 +153,10 @@ export function fillDraft({ days, staff, types, pattern, off, from }) {
       // People limited to certain shifts or stations have fewer chances, so they get first pick
       // of a slot they can work unless they're already ahead of the person who'd get it.
       const top = cands[0]
-      const limited = (p) => p.shift_kind !== 'any' || (p.stations || []).length > 0
+      const limited = (p) => p.shift_kind !== 'any' || p.can_lead === false || (SHOW_STATIONS && (p.stations || []).length > 0)
       const best = cands.find((p) => limited(p) &&
         (week[wk + p.name] || 0) <= (week[wk + top.name] || 0) &&
-        (month[p.name] || 0) <= (month[top.name] || 0) + (p.stations?.length ? 0 : 1)) || top
+        (month[p.name] || 0) <= (month[top.name] || 0)) || top
       shifts[best.name] = l
       unfilled.delete(l)
       bump(best.name, wk)

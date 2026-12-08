@@ -1,4 +1,4 @@
-import { code, fmt, hasShifts, info, issues, kind, slotNum, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
+import { code, fmt, hasShifts, info, issues, kind, leadOf, slotNum, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
 
 export default function DayView({ ctx }) {
   const { days, types, me, isManager } = ctx
@@ -42,7 +42,7 @@ export default function DayView({ ctx }) {
             return (
               <li key={n} className={n === me.name ? 'me' : ''}>
                 <span className={`chip k-${k}`}>{l}</span>
-                <span className="nm">{n}</span>
+                <span className="nm">{n}{leadOf(types, l) && <span className="muted small"> · {leadOf(types, l).toLowerCase()}</span>}</span>
                 <span className="ln">{i.lunch ? `Lunch ${i.lunch}` : 'No lunch set'}</span>
               </li>
             )
