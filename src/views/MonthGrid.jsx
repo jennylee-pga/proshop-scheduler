@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag } from '../lib/rules.js'
+import { MAX_DAYS_PER_WEEK, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -10,9 +10,12 @@ export default function MonthGrid({ ctx }) {
   if (!days.length) return <><p className="muted">No days in this month yet.</p>{isManager && <ManagerTools ctx={ctx} />}</>
 
   const byName = Object.fromEntries(ctx.allStaff.map((s) => [s.name, s]))
-  const off = approvedOff(ctx.reqs)
+  const off = approvedOff(ctx.reqs, ctx.dayReqs)
   // Rules and fairness are for whoever builds the schedule, so only managers see them.
-  const all = days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types) : [])].map((i) => ({ d, i })))
+  const all = [
+    ...days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types) : [])].map((i) => ({ d, i }))),
+    ...(isManager ? weekLimitIssues(days, gridStaff) : []),
+  ].sort((a, b) => a.d.date.localeCompare(b.d.date))
   const fair = isManager ? fairness(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : null
   const unevenWeeks = fair ? fair.weeks.filter((w) => fair.uneven(w).length) : []
   const unevenMonth = fair ? fair.uneven(fair.month) : []
@@ -56,7 +59,7 @@ export default function MonthGrid({ ctx }) {
         {legendKinds.map((x) => <span key={x.k} className="row-flex" style={{ gap: 6 }}><span className={`chip k-${x.k}`}>{x.range}</span> {x.name} {x.i.start}–{x.i.end}</span>)}
         <span className="k-off">· = off</span>
         <span className="dup-key">red box</span> = conflict
-        {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule</>}
+        {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule <span className="askoff-key">striped</span> = asked for the day off</>}
         {types.filter((t) => t.lead).map((t) => <span key={t.label}><b>{code(t.label)}</b> runs the {t.lead.toLowerCase()}</span>)}
       </div>
 
@@ -86,9 +89,10 @@ export default function MonthGrid({ ctx }) {
                     : gridStaff.map((n) => {
                       const l = (d.shifts || {})[n] || 'OFF'
                       const rb = isManager ? ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l), types) : []
+                      const asked = isManager && (off.has(`${d.date}|${n}`) ? 'off' : off.want.get(`${d.date}|${n}`))
                       return (
-                        <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}`}>
-                          <button type="button" tabIndex={isManager ? 0 : -1} title={`${n}: ${working(l) ? l : 'Off'}${rb.length ? ` (${rb.join('; ')})` : ''}`}
+                        <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : ''}${asked === 'off' && !working(l) ? ' askoff' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}`}>
+                          <button type="button" tabIndex={isManager ? 0 : -1} title={`${n}: ${working(l) ? l : 'Off'}${asked ? ` · asked for ${asked === 'off' ? 'the day off' : asked + 's'}` : ''}${rb.length ? ` (${rb.join('; ')})` : ''}`}
                             onClick={isManager ? () => ctx.openCell(d.date, n) : undefined}>{code(l)}</button>
                         </td>
                       )
@@ -129,8 +133,10 @@ function CountRow({ label, t, fair, gridStaff }) {
       <th className="d">{label}</th>
       {gridStaff.map((n) => {
         const inShare = fair.share.includes(n)
-        const cls = !inShare ? 'na' : t.counts[n] < t.lo ? 'lo' : t.counts[n] > t.hi ? 'hi' : ''
-        return <td key={n} className={cls} title={!inShare ? 'Not in the equal share' : bad.has(n) ? `Fair range is ${t.lo}–${t.hi}` : ''}>{t.counts[n]}</td>
+        const over = label === 'Week' && t.counts[n] > MAX_DAYS_PER_WEEK
+        const cls = over ? 'over' : !inShare ? 'na' : t.counts[n] < t.lo ? 'lo' : t.counts[n] > t.hi ? 'hi' : ''
+        const tip = over ? `More than ${MAX_DAYS_PER_WEEK} days this week` : !inShare ? 'Not in the equal share' : bad.has(n) ? `Fair range is ${t.lo}–${t.hi}` : ''
+        return <td key={n} className={cls} title={tip}>{t.counts[n]}</td>
       })}
       <td className="evs">even = {t.lo === t.hi ? t.lo : `${t.lo}–${t.hi}`} each</td>
     </tr>

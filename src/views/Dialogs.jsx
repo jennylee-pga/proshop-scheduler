@@ -73,7 +73,7 @@ export function CellDialog({ ctx, date, name, onClose }) {
   if (!opts.includes(cur)) opts.unshift(cur)
   const [v, setV] = useState(cur)
   const person = ctx.allStaff.find((s) => s.name === name)
-  const off = approvedOff(ctx.reqs)
+  const off = approvedOff(ctx.reqs, ctx.dayReqs)
   const stations = stationList(ctx.types)
   const dflt = (l) => stationOf(ctx.types, null, l)
   const [am, setAm] = useState(stationOf(ctx.types, d, cur).am)
@@ -257,7 +257,7 @@ export function FillDialog({ ctx, onClose }) {
       if (!pattern) throw new Error('Still loading')
       const redo = mode === 'redo'
       const start = redo ? clearForRegenerate({ days, staff: ctx.allStaff, from: T }) : days
-      const r = fillDraft({ days: start, staff: ctx.allStaff, types, pattern, off: approvedOff(ctx.reqs), from: T, shuffle: redo })
+      const r = fillDraft({ days: start, staff: ctx.allStaff, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
@@ -282,9 +282,16 @@ export function FillDialog({ ctx, onClose }) {
           {ctx.published && <> <b>This month is published, so staff will see the new schedule right away.</b></>}
         </div>
       )}
+      {(() => {
+        const [y, m] = month.split('-').map(Number)
+        const first = `${month}-01`, last = `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`
+        const n = (ctx.dayReqs || []).filter((r) => r.start_date <= last && r.end_date >= first).length
+        return n ? <p className="small" style={{ margin: 0 }}><b>{n} schedule request{n > 1 ? 's' : ''}</b> for {monthName(month)} will be followed (Requests tab).</p> : null
+      })()}
       <p className="muted small" style={{ margin: 0 }}>
         Works from today on. Follows everyone's days off and shift rules, never puts anyone on O1 or C10 who can't run
-        those procedures, keeps at least {MIN_CLOSERS} closers, skips approved time off, and evens out shifts week by week,
+        those procedures, never gives anyone more than 5 days in a week, keeps at least {MIN_CLOSERS} closers, skips approved
+        time off, and evens out shifts week by week,
         then across the month. Only people in the equal share are placed, so schedule anyone else (like Jenny and Shaw) by hand.
       </p>
       <div>
@@ -305,6 +312,46 @@ export function FillDialog({ ctx, onClose }) {
           </div>
         )}
       </div>
+    </Modal>
+  )
+}
+
+// A manager records a request ahead of time: days off, or only opens / only closes, for a date or range.
+export function DayRequestDialog({ ctx, onClose }) {
+  const T = todayIso()
+  const [who, setWho] = useState('')
+  const [k, setK] = useState('off')
+  const [from, setFrom] = useState(T)
+  const [to, setTo] = useState('')
+  const [note, setNote] = useState('')
+  return (
+    <Modal title="Add a schedule request" submitLabel="Add request" onClose={onClose} onSubmit={async () => {
+      if (!who) throw new Error('Pick who it is for')
+      if (!from) throw new Error('Pick a date')
+      const end = to || from
+      if (end < from) throw new Error('The end date is before the start date')
+      await must(supabase.from('day_requests').insert({ staff_name: who, kind: k, start_date: from, end_date: end, note: note.trim() }))
+      ctx.toast('Request added. Fill draft will follow it.'); ctx.reload()
+    }}>
+      <label className="f">Who
+        <select value={who} onChange={(e) => setWho(e.target.value)}>
+          <option value="">Choose a person…</option>
+          {ctx.gridStaff.map((n) => <option key={n}>{n}</option>)}
+        </select>
+      </label>
+      <label className="f">What they asked for
+        <select value={k} onChange={(e) => setK(e.target.value)}>
+          <option value="off">Days off</option>
+          <option value="open">Opens only on these days</option>
+          <option value="close">Closes only on these days</option>
+        </select>
+      </label>
+      <div className="row-flex">
+        <label className="f" style={{ flex: 1 }}>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="f" style={{ flex: 1 }}>To (optional)<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+      </div>
+      <p className="muted small" style={{ margin: 0 }}>Leave "To" empty for a single day. For a week off, pick the first and last day.</p>
+      <label className="f">Note (optional)<input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Family trip" /></label>
     </Modal>
   )
 }

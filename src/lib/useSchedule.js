@@ -13,6 +13,7 @@ export function useSchedule(email) {
   const [month, setMonth] = useState(null)
   const [days, setDays] = useState(null)
   const [reqs, setReqs] = useState([])
+  const [dayReqs, setDayReqs] = useState([])
   const monthRef = useRef(null)
   monthRef.current = month
 
@@ -45,10 +46,15 @@ export function useSchedule(email) {
   }, [])
 
   const loadReqs = useCallback(async () => {
+    // Schedule requests entered by managers (days off, opens/closes only). Managers only.
+    if (email) {
+      try { setDayReqs(await must(supabase.from('day_requests').select('*').order('start_date'))) }
+      catch { /* table missing until schema.sql is re-run; carry on without it */ }
+    }
     try {
       setReqs(await must(supabase.from('requests').select('*').order('created_at', { ascending: false }).limit(200)))
     } catch { /* requests are secondary; keep the last list */ }
-  }, [])
+  }, [email])
 
   useEffect(() => { loadBase(); loadReqs() }, [loadBase, loadReqs])
   useEffect(() => { setDays(null); loadDays(month) }, [month, loadDays])
@@ -69,5 +75,5 @@ export function useSchedule(email) {
 
   const reload = useCallback(() => { loadBase(); loadDays(monthRef.current); loadReqs() }, [loadBase, loadDays, loadReqs])
 
-  return { ...base, month, setMonth, days, reqs, reload }
+  return { ...base, month, setMonth, days, reqs, dayReqs, reload }
 }

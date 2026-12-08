@@ -138,6 +138,9 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g tr.cnt th.d, .g tr.cnt td { background: var(--soft); font-size: 13px; font-weight: 600; height: 30px; border-bottom: 2px solid var(--line); }
 .g tr.cnt td.lo, .g tr.cnt td.hi { background: var(--amberbg); color: var(--amber); }
 .g tr.cnt td.na { color: var(--mut); font-weight: 400; }
+.g td.c.askoff { background: repeating-linear-gradient(135deg, var(--soft) 0 5px, var(--card) 5px 10px); }
+.askoff-key { background: repeating-linear-gradient(135deg, var(--soft) 0 5px, var(--card) 5px 10px); border: 1px solid var(--line); padding: 0 8px; border-radius: 4px; }
+.g tr.cnt td.over { background: var(--badbg); color: var(--bad); font-weight: 700; }
 .g tr.cnt td.evs { font-weight: 400; }
 .g tfoot th, .g tfoot td { position: sticky; bottom: 0; }
 .note { background: var(--amberbg); border-radius: 10px; padding: 10px 14px; margin: 8px 0; }

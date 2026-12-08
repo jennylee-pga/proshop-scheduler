@@ -84,6 +84,19 @@ create table if not exists public.requests (
 );
 create index if not exists requests_created_idx on public.requests (created_at desc);
 
+-- Requests a manager enters ahead of time for future schedules (days off, or opens/closes only).
+create table if not exists public.day_requests (
+  id         uuid primary key default gen_random_uuid(),
+  staff_name text not null,
+  start_date date not null,
+  end_date   date not null,
+  kind       text not null check (kind in ('off', 'open', 'close')),
+  note       text not null default '',
+  created_at timestamptz not null default now(),
+  constraint day_requests_range_chk check (end_date >= start_date)
+);
+create index if not exists day_requests_dates_idx on public.day_requests (start_date, end_date);
+
 -- ---------- Who is signed in ----------
 
 create or replace function public.is_manager() returns boolean
@@ -107,6 +120,7 @@ alter table public.shift_types enable row level security;
 alter table public.days        enable row level security;
 alter table public.requests    enable row level security;
 alter table public.months      enable row level security;
+alter table public.day_requests enable row level security;
 
 -- The public can read staff names and roles, but never their emails.
 revoke select on public.staff from anon;
@@ -121,6 +135,10 @@ drop policy if exists types_read on public.shift_types;
 create policy types_read on public.shift_types for select to anon, authenticated using (true);
 drop policy if exists types_write on public.shift_types;
 create policy types_write on public.shift_types for all to authenticated using (public.is_manager()) with check (public.is_manager());
+
+-- Schedule requests are managers-only (staff can't see them).
+drop policy if exists dayreq_all on public.day_requests;
+create policy dayreq_all on public.day_requests for all to authenticated using (public.is_manager()) with check (public.is_manager());
 
 drop policy if exists months_read on public.months;
 create policy months_read on public.months for select to anon, authenticated using (published or public.is_manager());

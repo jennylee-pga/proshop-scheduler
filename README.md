@@ -85,7 +85,9 @@ These rules are enforced by the database (Supabase row-level security), not just
 
 **Stations are switched off for now.** The station setup is still saved (`shift_types.station_am` / `station_pm`). To bring stations back, set `SHOW_STATIONS = true` in `src/lib/schedule.js` and rebuild.
 
-**Checks on every day:** at least 4 closers, no more than 2 people at lunch at the same time, nobody on O1 or C10 who can't run those procedures, and everyone's personal rules. Anything off shows up under "things to fix".
+**Checks on every day:** nobody over 5 days in a week, at least 4 closers, no more than 2 people at lunch at the same time, nobody on O1 or C10 who can't run those procedures, and everyone's personal rules. Anything off shows up under "things to fix".
+
+**Requests for upcoming schedules** (Requests tab → *Add request*, managers only): when someone asks for days off, a week off, or only opens or only closes on certain days, add it here, even before that month exists. Fill draft follows these requests, the grid shows requested days off as striped cells, and any shift that goes against a request is listed under "things to fix".
 
 **Scheduling rules** (Month tab → Staff → tap a name): days off every week, opens only / closes only, which stations they can work, and whether they count toward the equal share. Current rules: Jeremy and Abelino work opens only, never O1 or C10, with Sundays off; Shaw has Wednesdays off; Jenny and Shaw aren't in the equal share.
 

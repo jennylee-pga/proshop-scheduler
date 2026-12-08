@@ -3,6 +3,7 @@ import { DOW, DOWL, SHOW_STATIONS, fmt, hasShifts, info, iso, kind, leadOf, pd, 
 
 export const MIN_CLOSERS = 4
 export const MAX_AT_LUNCH = 2
+export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
 
 // Short tag for a column header, e.g. "Opens · Sun off".
 export function ruleTag(p) {
@@ -16,9 +17,20 @@ export function ruleTag(p) {
   return t.join(' · ')
 }
 
-// Approved time off as a Set of "date|name".
-export const approvedOff = (reqs) =>
-  new Set((reqs || []).filter((r) => r.type === 'timeoff' && r.status === 'approved').map((r) => `${r.date}|${r.from_staff}`))
+// Days people can't work, as a Set of "date|name": approved time-off requests plus schedule requests
+// entered by a manager. The Set also carries .want: a Map of "date|name" -> 'open' | 'close'.
+export function approvedOff(reqs, dayReqs) {
+  const off = new Set((reqs || []).filter((r) => r.type === 'timeoff' && r.status === 'approved').map((r) => `${r.date}|${r.from_staff}`))
+  off.want = new Map()
+  for (const r of dayReqs || []) {
+    const d = pd(r.start_date), end = r.end_date || r.start_date
+    for (let i = 0; i < 400 && iso(d) <= end; i++, d.setDate(d.getDate() + 1)) {
+      const k = `${iso(d)}|${r.staff_name}`
+      if (r.kind === 'off') off.add(k); else off.want.set(k, r.kind)
+    }
+  }
+  return off
+}
 
 // Reasons a person shouldn't work this label on this day. Empty array = fine.
 // st = the shift's stations that day ({ am, pm }), to check people limited to certain stations.
@@ -30,7 +42,9 @@ export function ruleBreaks(p, date, label, off, st, types) {
   if ((p.days_off || []).includes(dow)) out.push(`${p.name} has ${DOWL[dow]}s off`)
   if (p.shift_kind === 'open' && kind(label) !== 'open') out.push(`${p.name} works opens only`)
   if (p.shift_kind === 'close' && kind(label) !== 'close') out.push(`${p.name} works closes only`)
-  if (off?.has(`${date}|${p.name}`)) out.push(`${p.name} has approved time off`)
+  if (off?.has(`${date}|${p.name}`)) out.push(`${p.name} asked for this day off`)
+  const want = off?.want?.get(`${date}|${p.name}`)
+  if (want && working(label) && kind(label) !== want) out.push(`${p.name} asked for ${want === 'open' ? 'an open' : 'a close'} this day`)
   const lead = leadOf(types, label)
   if (lead && p.can_lead === false) out.push(`${p.name} doesn't run the ${lead.toLowerCase()} (${label})`)
   const ok = p.stations || []
@@ -80,6 +94,20 @@ export function fairness(days, people) {
   const weeks = groups.map((g) => ({ key: g.key, last: g.days[g.days.length - 1].date, ...tally(g.days) }))
   const uneven = (t) => share.filter((n) => t.counts[n] < t.lo || t.counts[n] > t.hi)
   return { share, weeks, month: tally(days), uneven }
+}
+
+// Anyone working more than 5 days in a week. Listed on the last day of that week.
+export function weekLimitIssues(days, names) {
+  const by = {}
+  for (const d of days) {
+    if (d.closed) continue
+    const k = weekKey(d.date)
+    const w = (by[k] = by[k] || { last: d, n: {} })
+    w.last = d
+    for (const [n, l] of Object.entries(d.shifts || {})) if (working(l) && names.includes(n)) w.n[n] = (w.n[n] || 0) + 1
+  }
+  return Object.entries(by).flatMap(([k, w]) => Object.entries(w.n).filter(([, c]) => c > MAX_DAYS_PER_WEEK)
+    .map(([n, c]) => ({ d: w.last, i: { t: 'week', msg: `${n} works ${c} days the week of ${fmt(k)} (max ${MAX_DAYS_PER_WEEK})`, who: [n] } })))
 }
 
 // Typical opens/closes per weekday in a set of days (most common count), for the Fill draft defaults.
@@ -132,7 +160,11 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   }
   todo.sort((a, b) => weekKey(a.date).localeCompare(weekKey(b.date)) || room(a) - room(b) || a.date.localeCompare(b.date))
 
-  for (const d of todo) {
+  // Two passes: first give every day its minimum closers and its lead shifts, then fill everything else. If there aren't
+  // enough people (e.g. everyone already has 5 days that week), the shortage falls on opens and mids, not closers.
+  const touchedDates = new Set()
+  for (const pass of [1, 2]) for (const d0 of todo) {
+    const d = cur[d0.date]
     const dow = pd(d.date).getDay(), want = pattern[dow] || { open: 0, mid: 0, close: 0 }
     const shifts = { ...Object.fromEntries(people.map((p) => [p.name, 'OFF'])), ...d.shifts }
     const taken = new Set(Object.values(shifts).filter(working))
@@ -142,11 +174,16 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     let touched = false
 
     // Closes and mids first: opens-only people can't take them, so this leaves the opens for them.
-    const need = [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)].filter((l) => !taken.has(l))
+    const all = [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]
+    const need = (pass === 1
+      // Pass 1: the minimum closers plus the lead shifts (O1 opening, C10 closing procedure).
+      ? [...new Set([...closes.slice(0, Math.min(want.close, MIN_CLOSERS)), ...all.filter((l) => leadOf(types, l))])]
+      : [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]).filter((l) => !taken.has(l))
     for (const l of need) {
       const st = stationOf(types, d, l)
-      const cands = pool.filter((p) => !working(shifts[p.name]) && !ruleBreaks(p, d.date, l, off, st, types).length)
-      if (!cands.length) { short.push({ date: d.date, label: l }); if (!unfilled.has(l)) { unfilled.add(l); touched = true }; continue }
+      const cands = pool.filter((p) => !working(shifts[p.name]) && (week[wk + p.name] || 0) < MAX_DAYS_PER_WEEK &&
+        !ruleBreaks(p, d.date, l, off, st, types).length)
+      if (!cands.length) { if (pass === 2) { short.push({ date: d.date, label: l }); if (!unfilled.has(l)) { unfilled.add(l); touched = true } }; continue }
       const worked = (p) => (prev && working((prev.shifts || {})[p.name]) ? 1 : 0)
       cands.sort((a, b) => (week[wk + a.name] || 0) - (week[wk + b.name] || 0)
         || (month[a.name] || 0) - (month[b.name] || 0)
@@ -155,8 +192,11 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       // People limited to certain shifts or stations have fewer chances, so they get first pick
       // of a slot they can work unless they're already ahead of the person who'd get it.
       const top = cands[0]
+      // Someone who asked for this kind of shift today gets it, unless they're already ahead for the week.
+      const asked = cands.find((p) => off?.want?.get(`${d.date}|${p.name}`) === kind(l) &&
+        (week[wk + p.name] || 0) <= (week[wk + top.name] || 0))
       const limited = (p) => p.shift_kind !== 'any' || p.can_lead === false || (SHOW_STATIONS && (p.stations || []).length > 0)
-      const best = cands.find((p) => limited(p) &&
+      const best = asked || cands.find((p) => limited(p) &&
         (week[wk + p.name] || 0) <= (week[wk + top.name] || 0) &&
         (month[p.name] || 0) <= (month[top.name] || 0)) || top
       shifts[best.name] = l
@@ -166,8 +206,9 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     }
     const row = { ...d, shifts, unfilled: [...unfilled] }
     cur[d.date] = row
-    if (touched) changed.push(row)
+    if (touched) touchedDates.add(d.date)
   }
+  for (const dt of touchedDates) changed.push(cur[dt])
   changed.sort((a, b) => a.date.localeCompare(b.date))
   return { changed, filled, short }
 }

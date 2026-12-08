@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { supabase, must } from '../supabase.js'
-import { fmt, working } from '../lib/schedule.js'
+import { fmt, todayIso, working } from '../lib/schedule.js'
 
 export default function Requests({ ctx }) {
   const { reqs, isManager, me } = ctx
@@ -20,6 +20,7 @@ export default function Requests({ ctx }) {
         <h3>Waiting ({pend.length})</h3>
         {pend.length ? pend.map((r) => <Row key={r.id} r={r} ctx={ctx} waiting />) : <p className="muted">Nothing waiting.</p>}
       </div>
+      {isManager && <ScheduleRequests ctx={ctx} />}
       {done.length > 0 && (
         <div className="card" style={{ marginTop: 14 }}>
           <h3>Recent decisions</h3>
@@ -64,6 +65,38 @@ function Row({ r, ctx, waiting }) {
           <button className="btn sm" type="button" disabled={busy} onClick={() => decide(false)}>Deny</button>
         </> : <span className={`st ${r.status}`}>{r.status}</span>}
       </div>
+    </div>
+  )
+}
+
+// Requests a manager enters for future schedules. Fill draft follows them; only managers see this list.
+function ScheduleRequests({ ctx }) {
+  const T = todayIso()
+  const [busy, setBusy] = useState('')
+  const list = (ctx.dayReqs || []).filter((r) => r.end_date >= T)
+  const what = { off: 'Off', open: 'Opens only', close: 'Closes only' }
+  const when = (r) => (r.start_date === r.end_date ? fmt(r.start_date) : `${fmt(r.start_date)} – ${fmt(r.end_date)}`)
+  async function remove(r) {
+    setBusy(r.id)
+    try { await must(supabase.from('day_requests').delete().eq('id', r.id)); ctx.toast('Request removed'); ctx.reload() }
+    catch (e) { ctx.toast(e.message) } finally { setBusy('') }
+  }
+  return (
+    <div className="card" style={{ marginTop: 14 }}>
+      <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+        <h3 style={{ margin: 0 }}>Requests for upcoming schedules ({list.length})</h3>
+        <button className="btn sm pri" type="button" onClick={ctx.openDayReq}>Add request</button>
+      </div>
+      <p className="muted small">Days off and open/close requests staff give you ahead of time, even for months you haven't made yet. Fill draft follows them, and the grid flags any shift that goes against one. Only managers see this list.</p>
+      {list.length ? list.map((r) => (
+        <div className="req" key={r.id}>
+          <div>
+            <b>{r.staff_name}</b> · <span className={`st ${r.kind === 'off' ? 'pending' : 'approved'}`}>{what[r.kind]}</span> · {when(r)}
+            {r.note && <div className="muted small">“{r.note}”</div>}
+          </div>
+          <button className="btn sm ghost" type="button" disabled={busy === r.id} onClick={() => remove(r)}>Remove</button>
+        </div>
+      )) : <p className="muted">No requests yet.</p>}
     </div>
   )
 }
