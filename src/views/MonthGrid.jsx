@@ -151,7 +151,7 @@ function PublishBar({ ctx }) {
     <div className={`pubbar${ctx.published ? '' : ' draft'}`}>
       <span>{ctx.published ? <><b>Published.</b> Staff can see this month.</> : <><b>Draft.</b> Staff can't see this month yet.</>}</span>
       <div className="row-flex">
-        <button className="btn sm" type="button" onClick={ctx.openFill}>Fill draft…</button>
+        <button className="btn sm" type="button" onClick={ctx.openFill}>Fill or regenerate…</button>
         {ctx.published
           ? <button className="btn sm ghost" type="button" disabled={busy} onClick={() => setPublished(false)}>Unpublish</button>
           : <button className="btn sm pri" type="button" disabled={busy} onClick={() => setPublished(true)}>Publish</button>}

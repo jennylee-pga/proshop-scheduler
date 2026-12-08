@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import Modal from '../components/Modal.jsx'
 import { supabase, must } from '../supabase.js'
 import { DOW, DOWL, byDay, fmt, hasShifts, info, monthName, span, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
-import { MIN_CLOSERS, approvedOff, fillDraft, patternFrom, ruleBreaks, shortText } from '../lib/rules.js'
+import { MIN_CLOSERS, approvedOff, clearForRegenerate, fillDraft, patternFrom, ruleBreaks, shortText } from '../lib/rules.js'
 
 export function RequestDialog({ ctx, type, date, slot, onClose }) {
   const { me, days, gridStaff } = ctx
@@ -227,6 +227,7 @@ export function FillDialog({ ctx, onClose }) {
   const minOf = (k) => (k === 'close' ? Math.min(MIN_CLOSERS, max.close) : 0)
   const [pattern, setPattern] = useState(null)
   const [source, setSource] = useState('')
+  const [mode, setMode] = useState('empty') // 'empty' = fill empty slots, 'redo' = start over
 
   // Start from how many opens and closes each weekday had last month (or this month so far).
   useEffect(() => {
@@ -252,23 +253,39 @@ export function FillDialog({ ctx, onClose }) {
   const T = todayIso()
 
   return (
-    <Modal title={`Fill draft · ${monthName(month)}`} submitLabel="Fill empty slots" onClose={onClose} onSubmit={async () => {
+    <Modal title={`Fill draft · ${monthName(month)}`} submitLabel={mode === 'redo' ? 'Regenerate' : 'Fill empty slots'} onClose={onClose} onSubmit={async () => {
       if (!pattern) throw new Error('Still loading')
-      const r = fillDraft({ days, staff: ctx.allStaff, types, pattern, off: approvedOff(ctx.reqs), from: T })
-      if (r.changed.length) {
-        await must(supabase.from('days').upsert(r.changed.map((d) => ({
+      const redo = mode === 'redo'
+      const start = redo ? clearForRegenerate({ days, staff: ctx.allStaff, from: T }) : days
+      const r = fillDraft({ days: start, staff: ctx.allStaff, types, pattern, off: approvedOff(ctx.reqs), from: T, shuffle: redo })
+      // When starting over, every cleared day is saved, even one that ends up with nobody added.
+      const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
+      const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
+      if (rows.length) {
+        await must(supabase.from('days').upsert(rows.map((d) => ({
           date: d.date, month: d.month, shifts: d.shifts, unfilled: d.unfilled, updated_at: new Date().toISOString(),
         }))))
       }
       ctx.toast(r.short.length
         ? `Filled ${r.filled} shifts. Nobody available for: ${shortText(r.short.slice(0, 4))}${r.short.length > 4 ? '…' : ''}`
-        : r.filled ? `Filled ${r.filled} shifts. Review the grid, then publish.` : 'Nothing to fill: every slot is already taken.')
+        : r.filled ? `${redo ? 'Regenerated' : 'Filled'} ${r.filled} shifts. Review the grid${ctx.published ? '' : ', then publish'}.` : 'Nothing to fill: every slot is already taken.')
       ctx.reload()
     }}>
+      <div className="f" role="radiogroup" aria-label="How to fill">
+        <label className="check"><input type="radio" name="fillmode" checked={mode === 'empty'} onChange={() => setMode('empty')} /> <span><b>Fill empty slots</b> <span className="muted small">· keeps every shift already on the grid</span></span></label>
+        <label className="check"><input type="radio" name="fillmode" checked={mode === 'redo'} onChange={() => setMode('redo')} /> <span><b>Start over</b> <span className="muted small">· clears and refills everyone in the equal share; each run comes out different</span></span></label>
+      </div>
+      {mode === 'redo' && (
+        <div className="note">
+          This replaces the shifts of everyone in the equal share from today on, including changes you made by hand and approved swaps or pickups.
+          People outside the equal share (like Jenny and Shaw), past days and closed days stay as they are. Approved time off is still respected.
+          {ctx.published && <> <b>This month is published, so staff will see the new schedule right away.</b></>}
+        </div>
+      )}
       <p className="muted small" style={{ margin: 0 }}>
-        Fills empty slots from today on. It never changes a shift that's already set, follows everyone's days off, shift and
-        station rules, keeps at least {MIN_CLOSERS} closers, skips approved time off, and evens out shifts week by week, then across the month.
-        Only people in the equal share are placed, so schedule anyone else (like Jenny and Shaw) first.
+        Works from today on. Follows everyone's days off and shift rules, never puts anyone on O1 or C10 who can't run
+        those procedures, keeps at least {MIN_CLOSERS} closers, skips approved time off, and evens out shifts week by week,
+        then across the month. Only people in the equal share are placed, so schedule anyone else (like Jenny and Shaw) by hand.
       </p>
       <div>
         <b>Slots to fill each day</b>

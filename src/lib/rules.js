@@ -104,9 +104,11 @@ export function patternFrom(days) {
 // Fill empty slots on future days. Never changes a cell that's already a shift.
 // Only people in the equal share are placed; everyone else (e.g. Jenny, Shaw) is scheduled by hand.
 // Picks whoever has the fewest shifts that week, then that month, then didn't work the day before.
-export function fillDraft({ days, staff, types, pattern, off, from }) {
+// shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false }) {
   const people = staff.filter((p) => p.active && p.on_schedule)
   const pool = people.filter((p) => p.equal_share !== false)
+  const rank = Object.fromEntries(pool.map((p, i) => [p.name, shuffle ? Math.random() : (p.sort ?? i)]))
   const labels = (k) => types.filter((t) => t.kind === k).sort((a, b) => (a.sort ?? slotNum(a.label)) - (b.sort ?? slotNum(b.label))).map((t) => t.label)
   const opens = labels('open'), mids = labels('mid'), closes = labels('close')
 
@@ -149,7 +151,7 @@ export function fillDraft({ days, staff, types, pattern, off, from }) {
       cands.sort((a, b) => (week[wk + a.name] || 0) - (week[wk + b.name] || 0)
         || (month[a.name] || 0) - (month[b.name] || 0)
         || worked(a) - worked(b)
-        || (a.sort || 0) - (b.sort || 0))
+        || rank[a.name] - rank[b.name])
       // People limited to certain shifts or stations have fewer chances, so they get first pick
       // of a slot they can work unless they're already ahead of the person who'd get it.
       const top = cands[0]
@@ -168,6 +170,17 @@ export function fillDraft({ days, staff, types, pattern, off, from }) {
   }
   changed.sort((a, b) => a.date.localeCompare(b.date))
   return { changed, filled, short }
+}
+
+// "Start over": clear every shift Fill draft manages (people in the equal share) from `from` on,
+// keeping hand-scheduled people (e.g. Jenny, Shaw), past days and closed days as they are.
+export function clearForRegenerate({ days, staff, from }) {
+  const share = new Set(staff.filter((p) => p.active && p.on_schedule && p.equal_share !== false).map((p) => p.name))
+  return days.map((d) => {
+    if (d.closed || !hasShifts(d) || d.date < from) return d
+    const shifts = Object.fromEntries(Object.entries(d.shifts).map(([n, l]) => [n, share.has(n) ? 'OFF' : l]))
+    return { ...d, shifts, unfilled: [] }
+  })
 }
 
 export const shortText = (short) => short.map((s) => `${fmt(s.date)} ${s.label}`).join(', ')
