@@ -71,6 +71,8 @@ export const hours = (types, l) => {
   const i = info(types, l), a = mins(i.start), b = mins(i.end)
   return a == null || b == null ? 0 : (b - a) / 60
 }
+// "9:00 AM" -> "9:00". All shifts are daytime, so lists can drop AM/PM.
+export const clock = (t) => String(t || '').replace(/\s*(AM|PM)/i, '')
 export const short = (t) => String(t || '').replace(':00', '').replace(/\s*(AM|PM)/i, (m, p) => p.toLowerCase()[0])
 export const span = (types, l) => { const i = info(types, l); return i.start ? `${short(i.start)}–${short(i.end)}` : '' }
 export const hasShifts = (d) => Object.keys(d.shifts || {}).length > 0

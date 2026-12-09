@@ -1,12 +1,17 @@
 import { Fragment, useState } from 'react'
 import { supabase, must } from '../supabase.js'
-import { DOW, byDay, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
+import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
 import { MAX_DAYS_PER_WEEK, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
   const T = todayIso()
+  // Staff usually only need their own column; managers always see everyone.
+  const canNarrow = !isManager && me.on_schedule && gridStaff.includes(me.name)
+  const [justMe, setJustMe] = useState(true)
+  const [showAll, setShowAll] = useState(false)
+  const cols = canNarrow && justMe ? [me.name] : gridStaff
   if (!days.length) return <><p className="muted">No days in this month yet.</p>{isManager && <ManagerTools ctx={ctx} />}</>
 
   const byName = Object.fromEntries(ctx.allStaff.map((s) => [s.name, s]))
@@ -28,24 +33,36 @@ export default function MonthGrid({ ctx }) {
 
   return (
     <>
-      <div className="row-flex" style={{ justifyContent: 'space-between' }}>
-        <h2>{monthName(month)}</h2>
-        <div className="row-flex">
-          <span className="muted small">{isManager ? 'Tap any cell to change a shift.' : 'Tap a date to see that day.'}</span>
-          <ExcelButton ctx={ctx} />
-          <button className="btn sm" type="button" disabled={!ctx.published} title={ctx.published ? 'Every shift as a calendar event' : 'Publish the month to download it'}
-            onClick={() => downloadFile(`Pro Shop Schedule - ${monthName(month)}.ics`, monthIcsText(days, types, gridStaff, month), 'text/calendar')}>Download calendar</button>
-        </div>
+      <h2>{monthName(month)}</h2>
+      <div className="monthbar">
+        {canNarrow ? (
+          <div className="seg" role="group" aria-label="Whose shifts to show">
+            <button type="button" className={justMe ? 'on' : ''} onClick={() => setJustMe(true)}>Just me</button>
+            <button type="button" className={!justMe ? 'on' : ''} onClick={() => setJustMe(false)}>Everyone</button>
+          </div>
+        ) : <span className="muted small">{isManager ? 'Tap any cell to change a shift.' : 'Tap a date to see that day.'}</span>}
+        <details className="more">
+          <summary className="btn sm">Download</summary>
+          <div className="menu">
+            <ExcelButton ctx={ctx} />
+            <button type="button" disabled={!ctx.published}
+              onClick={() => downloadFile(`Pro Shop Schedule - ${monthName(month)}.ics`, monthIcsText(days, types, gridStaff, month), 'text/calendar')}>
+              Calendar file (.ics){ctx.published ? '' : ' · publish first'}
+            </button>
+          </div>
+        </details>
       </div>
       {isManager && <PublishBar ctx={ctx} />}
-      {all.length ? (
+      {/* The fix list and red outlines are for managers only. */}
+      {!isManager ? null : all.length ? (
         <div className="warn">
           <b>{all.length} thing{all.length > 1 ? 's' : ''} to fix</b>
-          <ul>{all.map((x, k) => (
+          <ul>{(showAll ? all : all.slice(0, 5)).map((x, k) => (
             <li key={k}><button type="button" className="linkish" onClick={() => goDay(x.d.date)}>{fmt(x.d.date)}</button>: {x.i.msg}</li>
           ))}</ul>
+          {all.length > 5 && <button type="button" className="linkish small" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : `Show all ${all.length}`}</button>}
         </div>
-      ) : <p className="muted">No double-bookings{isManager ? ', rule breaks' : ''} or uncovered shifts. Nice.</p>}
+      ) : <p className="muted">No double-bookings, rule breaks or uncovered shifts. Nice.</p>}
       {fair && (unevenWeeks.length || unevenMonth.length) ? (
         <div className="note">
           <b>Shift counts aren't even yet.</b>{' '}
@@ -56,19 +73,19 @@ export default function MonthGrid({ ctx }) {
       ) : null}
 
       <div className="legend">
-        {legendKinds.map((x) => <span key={x.k} className="row-flex" style={{ gap: 6 }}><span className={`chip k-${x.k}`}>{x.range}</span> {x.name} {x.i.start}–{x.i.end}</span>)}
-        <span className="k-off">· = off</span>
-        <span className="dup-key">red box</span> = conflict
+        {legendKinds.map((x) => <span key={x.k}><span className={`chip k-${x.k}`}>{x.range}</span> {clock(x.i.start)}–{clock(x.i.end)}</span>)}
+        <span>· = off</span>
+        {isManager && <><span className="dup-key">red box</span> = conflict</>}
         {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule <span className="askoff-key">striped</span> = asked for the day off</>}
-        {types.filter((t) => t.lead).map((t) => <span key={t.label}><b>{code(t.label)}</b> runs the {t.lead.toLowerCase()}</span>)}
       </div>
+      {types.some((t) => t.lead) && <p className="muted small" style={{ margin: '0 0 8px' }}>{types.filter((t) => t.lead).map((t) => `${code(t.label)} runs the ${t.lead.toLowerCase()}`).join(' · ')}</p>}
 
       <div className="scroll">
         <table className="g">
           <thead>
             <tr>
               <th className="d">Date</th>
-              {gridStaff.map((n) => {
+              {cols.map((n) => {
                 const tag = isManager ? ruleTag(byName[n]) : ''
                 return <th key={n} className={n === me.name ? 'me-col' : ''}>{n}{tag && <small className="rtag">{tag}</small>}</th>
               })}
@@ -78,15 +95,15 @@ export default function MonthGrid({ ctx }) {
           <tbody>
             {days.map((d) => {
               const dd = pd(d.date), we = dd.getDay() === 0 || dd.getDay() === 6
-              const flagged = new Set(issues(d).filter((i) => i.t !== 'open').flatMap((i) => i.who || []))
+              const flagged = new Set(isManager ? issues(d).filter((i) => i.t !== 'open').flatMap((i) => i.who || []) : [])
               const wk = weekEnd[d.date]
               return (
                 <Fragment key={d.date}>
                 <tr className={`${we ? 'we' : ''}${d.date === T ? ' tdy' : ''}`}>
                   <th className="d"><button type="button" className="linkish" onClick={() => goDay(d.date)}>{DOW[dd.getDay()]} {dd.getDate()}</button></th>
                   {d.closed || !hasShifts(d)
-                    ? <td className="span" colSpan={gridStaff.length}>{d.banner || 'Closed'}</td>
-                    : gridStaff.map((n) => {
+                    ? <td className="span" colSpan={cols.length}>{d.banner || 'Closed'}</td>
+                    : cols.map((n) => {
                       const l = (d.shifts || {})[n] || 'OFF'
                       const rb = isManager ? ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l), types) : []
                       const asked = isManager && (off.has(`${d.date}|${n}`) ? 'off' : off.want.get(`${d.date}|${n}`))
@@ -107,7 +124,7 @@ export default function MonthGrid({ ctx }) {
           {fair && <tfoot><CountRow label="Month" t={fair.month} fair={fair} gridStaff={gridStaff} /></tfoot>}
         </table>
       </div>
-      <p className="muted small">Lunch order: {byDay(types).filter((t) => t.lunch).map((t) => `${code(t.label)} ${short(t.lunch)}`).join(' · ')}</p>
+      <p className="muted small">Lunch order: {byDay(types).filter((t) => t.lunch).map((t) => `${code(t.label)} ${clock(t.lunch)}`).join(' · ')}</p>
       {isManager && <ManagerTools ctx={ctx} />}
     </>
   )
@@ -115,14 +132,17 @@ export default function MonthGrid({ ctx }) {
 
 function ExcelButton({ ctx }) {
   const [busy, setBusy] = useState(false)
-  if (!ctx.published) return <button className="btn sm" type="button" disabled title="Publish the month to download it">Download Excel</button>
   async function go() {
     setBusy(true)
     try { await downloadExcel({ month: ctx.month, days: ctx.days, gridStaff: ctx.gridStaff, types: ctx.types }) }
     catch (e) { ctx.toast(`Couldn't make the file: ${e.message}`) }
     finally { setBusy(false) }
   }
-  return <button className="btn sm" type="button" disabled={busy} onClick={go}>{busy ? 'Preparing…' : 'Download Excel'}</button>
+  return (
+    <button type="button" disabled={busy || !ctx.published} onClick={go}>
+      {busy ? 'Preparing…' : `Excel file${ctx.published ? '' : ' · publish first'}`}
+    </button>
+  )
 }
 
 // Shifts each person works in a week or the month. Out-of-range counts are highlighted.

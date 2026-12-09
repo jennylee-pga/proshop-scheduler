@@ -1,9 +1,13 @@
+import { useState } from 'react'
 import Chip from '../components/Chip.jsx'
-import { DOW, code, leadOf, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, monthName, pd, slotNum, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
+import { DOW, clock, code, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, kind, leadOf, monthName, pd, short, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
+import { weekKey } from '../lib/rules.js'
 
+// What staff open most: when do I work next, and when's my lunch. Everything else is secondary.
 export default function MyShifts({ ctx }) {
   const { me, days, types, month } = ctx
   const T = todayIso()
+  const [showPast, setShowPast] = useState(false)
 
   if (!me.name) return <PickName ctx={ctx} />
 
@@ -21,9 +25,10 @@ export default function MyShifts({ ctx }) {
   const ahead = work.filter((x) => x.d.date >= T)
   const next = ahead[0]
   const totalHours = Math.round(work.reduce((a, x) => a + hours(types, x.l), 0))
-  const offs = all.filter((x) => !working(x.l) && !x.d.closed && hasShifts(x.d)).length
   const pickups = days.filter((d) => d.date >= T && (d.unfilled || []).length && !working((d.shifts || {})[me.name]))
   const mine = days.flatMap((d) => issues(d).filter((i) => (i.who || []).includes(me.name)).map((i) => ({ d, i })))
+  const past = all.filter((x) => x.d.date < T)
+  const shown = showPast ? all : all.filter((x) => x.d.date >= T)
 
   async function copy() {
     try { await navigator.clipboard.writeText(copyText(days, types, me.name)); ctx.toast('Copied. Paste it anywhere.') }
@@ -34,60 +39,76 @@ export default function MyShifts({ ctx }) {
     <>
       {!ctx.signedIn && (
         <p className="muted small" style={{ marginTop: 0 }}>
-          Showing shifts for <b>{me.name}</b> · <button type="button" className="linkish" onClick={() => ctx.pick('')}>Not you?</button>
+          Shifts for <b>{me.name}</b> · <button type="button" className="linkish" onClick={() => ctx.pick('')}>Not you?</button>
         </p>
       )}
-      {next ? <Hero ctx={ctx} next={next} ahead={ahead.length} totalHours={totalHours} offs={offs} onCopy={copy} /> : (
-        <section className="card" style={{ marginBottom: 20 }}>
-          <h2>No more shifts for you in {monthName(month)}</h2>
-          <p className="muted">Enjoy the time off, {me.name}.</p>
+
+      {next ? <Next ctx={ctx} next={next} /> : (
+        <section className="next">
+          <div className="when">No more shifts in {monthName(month).split(' ')[0]}</div>
+          <p className="muted" style={{ margin: '4px 0 0' }}>Enjoy the time off, {me.name}.</p>
         </section>
       )}
 
-      {mine.length > 0 && (
+      <div className="summary">
+        <span className="muted">{ahead.length} shift{ahead.length === 1 ? '' : 's'} left in {monthName(month).split(' ')[0]} · {totalHours} hrs</span>
+        <div className="row-flex">
+          <button className="btn sm" type="button" onClick={() => downloadFile(`${me.name}-shifts-${month}.ics`, icsText(days, types, me.name), 'text/calendar')}>Add to calendar</button>
+          <details className="more">
+            <summary className="btn sm ghost">More</summary>
+            <div className="menu">
+              <button type="button" onClick={copy}>Copy my shifts</button>
+              <button type="button" onClick={() => ctx.openRequest('swap')}>Ask for a swap</button>
+              <button type="button" onClick={() => ctx.openRequest('timeoff')}>Ask for a day off</button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      {/* Conflicts are for managers to fix, so only signed-in managers see them. */}
+      {ctx.isManager && mine.length > 0 && (
         <div className="warn">
-          Heads up: your schedule has {mine.length === 1 ? 'a conflict' : 'conflicts'} your manager needs to fix.
+          Heads up: your schedule has {mine.length === 1 ? 'a conflict' : 'conflicts'} to fix.
           <ul>{mine.map((x, k) => <li key={k}>{fmt(x.d.date)}: {x.i.msg}</li>)}</ul>
         </div>
       )}
 
       {pickups.length > 0 && (
-        <div className="card" style={{ marginBottom: 18 }}>
-          <h3>Open shifts you could pick up</h3>
+        <div className="note">
+          <b>Open shifts you could pick up</b>
           {pickups.flatMap((d) => (d.unfilled || []).map((u) => (
             <div className="req" key={d.date + u}>
-              <div><b>{fmt(d.date, true)}</b> · <Chip label={u} /> <span className="muted">{span(types, u)}</span></div>
+              <div>{fmt(d.date)} · <Chip label={code(u)} k={kind(u)} /> <span className="muted">{clock(info(types, u).start)}–{clock(info(types, u).end)}</span></div>
               <button className="btn sm pri" type="button" onClick={() => ctx.openRequest('pickup', d.date, u)}>Pick up</button>
             </div>
           )))}
         </div>
       )}
 
-      <h3 style={{ marginTop: 8 }}>{me.name}'s {monthName(month)}</h3>
-      <ul className="list">
-        {all.map(({ d, l }) => {
-          const dd = pd(d.date), past = d.date < T, i = info(types, l)
-          let what
-          if (d.closed) what = <b>{d.banner || 'Closed'}</b>
-          else if (!hasShifts(d)) what = <b>{d.banner || 'No shifts posted'}</b>
-          else if (working(l)) {
-            const st = stationText(stationOf(types, d, l))
-            what = <><Chip label={l} /> <span className="t">{i.start} – {i.end}</span>{i.lunch && <span className="muted t"> · lunch {i.lunch}</span>}{st && <div className="station">{st}</div>}</>
+      <ul className="days">
+        {past.length > 0 && (
+          <li className="days-more">
+            <button type="button" className="linkish small" onClick={() => setShowPast((v) => !v)}>
+              {showPast ? 'Hide earlier days' : `Show earlier days (${past.length})`}
+            </button>
+          </li>
+        )}
+        {shown.map(({ d, l }, k) => {
+          const dd = pd(d.date), i = info(types, l)
+          const newWeek = k > 0 && weekKey(d.date) !== weekKey(shown[k - 1].d.date)
+          const ev = (d.events || []).join(', ')
+          const cls = `${d.date < T ? 'past ' : ''}${d.date === T ? 'today ' : ''}${newWeek ? 'wk ' : ''}`
+          const when = <span className="dw"><span>{DOW[dd.getDay()]}</span> <b>{dd.getDate()}</b></span>
+          if (d.closed || !hasShifts(d) || !working(l)) {
+            const txt = d.closed ? (d.banner || 'Closed') : !hasShifts(d) ? (d.banner || 'No shifts posted') : 'Off'
+            return <li key={d.date} className={`${cls}off`}>{when}<span className="what">{txt}</span>{ev && <span className="evt">{ev}</span>}</li>
           }
-          else what = <span className="k-off">Day off</span>
+          const st = stationText(stationOf(types, d, l))
           return (
-            <li key={d.date} className={`li${past ? ' past' : ''}${d.date === T ? ' today' : ''}`}>
-              <div className="dt"><b>{dd.getDate()}</b><span>{DOW[dd.getDay()]}</span></div>
-              <div className="what">
-                {what}
-                {(d.events || []).length > 0 && <div>{d.events.map((e) => <span className="ev" key={e}>{e}</span>)}</div>}
-              </div>
-              <div className="acts">
-                {!past && working(l) && <>
-                  <button className="btn sm ghost" type="button" onClick={() => ctx.openRequest('swap', d.date)}>Swap</button>
-                  <button className="btn sm ghost" type="button" onClick={() => ctx.openRequest('timeoff', d.date)}>Ask off</button>
-                </>}
-              </div>
+            <li key={d.date} className={cls}>
+              {when}
+              <span className="what"><Chip label={code(l)} k={kind(l)} /> {clock(i.start)}–{clock(i.end)}{i.lunch && <span className="muted"> · lunch {clock(i.lunch)}</span>}{st && <span className="muted"> · {st}</span>}</span>
+              {ev && <span className="evt">{ev}</span>}
             </li>
           )
         })}
@@ -110,36 +131,27 @@ function PickName({ ctx }) {
   )
 }
 
-function Hero({ ctx, next, ahead, totalHours, offs, onCopy }) {
-  const { me, types, days, month } = ctx
-  const d = next.d, i = info(types, next.l)
-  const crew = Object.entries(d.shifts || {}).filter(([n, l]) => n !== me.name && working(l)).sort((a, b) => slotNum(a[1]) - slotNum(b[1]))
+// The one line that matters: when, which shift, hours and lunch.
+function Next({ ctx, next }) {
+  const { types } = ctx
+  const d = next.d, i = info(types, next.l), T = todayIso()
+  const tmr = (() => { const x = pd(T); x.setDate(x.getDate() + 1); return x })()
+  const isTmr = pd(d.date).getTime() === tmr.getTime()
+  const when = d.date === T ? 'Today' : isTmr ? 'Tomorrow' : fmt(d.date)
+  const lead = leadOf(types, next.l)
+  const st = stationOf(types, d, next.l)
   return (
-    <section className="hero">
-      <div className="next">
-        <div className="lbl">{d.date === todayIso() ? 'You work today' : 'Your next shift'}</div>
-        <div className="big">{fmt(d.date, true)}</div>
-        <div className="row-flex">
-          <span className="slot">{next.l}</span>
-          <span className="cond hero-time">{i.start} – {i.end}</span>
-        </div>
-        {(() => { const s = stationOf(types, d, next.l); return s.am ? <p style={{ margin: '10px 0 0' }}><b>{s.am}</b>{s.pm && s.pm !== s.am ? <> until lunch, then <b>{s.pm}</b></> : null}</p> : null })()}
-        {leadOf(types, next.l) && <p style={{ margin: '10px 0 0' }}>You run the <b>{leadOf(types, next.l).toLowerCase()}</b></p>}
-        <p style={{ margin: '6px 0 0' }}>
-          {i.lunch ? <>Lunch at <b>{i.lunch}</b></> : 'No lunch slot assigned'}
-          {(d.events || []).length > 0 && ` · ${d.events.join(', ')}`}
-        </p>
-        <p className="crew-line">Working with {crew.length ? crew.map(([n, l]) => `${n} (${code(l)})`).join(', ') : 'nobody else'}</p>
+    <section className="next">
+      <div className="when">{when}</div>
+      <div className="line">
+        <span className={`slot k-${kind(next.l)}`}>{next.l}</span>
+        <span>{i.start} – {i.end}</span>
+        {i.lunch && <span className="lunch">Lunch {i.lunch}</span>}
       </div>
-      <div className="stats">
-        <div className="stat"><b>{ahead}</b><span>shifts left in {monthName(month).split(' ')[0]}</span></div>
-        <div className="stat"><b>{totalHours}</b><span>hours scheduled</span></div>
-        <div className="stat"><b>{offs}</b><span>days off</span></div>
-        <div className="row-flex" style={{ gridColumn: '1/-1' }}>
-          <button className="btn" type="button" onClick={() => downloadFile(`${me.name}-shifts-${month}.ics`, icsText(days, types, me.name), 'text/calendar')}>Add to my calendar</button>
-          <button className="btn" type="button" onClick={onCopy}>Copy my shifts</button>
-        </div>
-      </div>
+      {lead && <p className="sub">You run the {lead.toLowerCase()}</p>}
+      {st.am && <p className="sub">{st.am}{st.pm && st.pm !== st.am ? ` until lunch, then ${st.pm}` : ''}</p>}
+      {(d.events || []).length > 0 && <p className="sub muted">{d.events.join(' · ')}</p>}
+      <button type="button" className="linkish small" style={{ marginTop: 10 }} onClick={() => { ctx.setCur(d.date); ctx.go('day') }}>See who's working →</button>
     </section>
   )
 }

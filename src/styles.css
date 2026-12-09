@@ -58,7 +58,7 @@ main.center { min-height: 100vh; display: grid; place-items: center; }
 .linkish { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .linkish:focus-visible { outline: 2px solid var(--accent); }
 .row-flex { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.chip { display: inline-flex; align-items: center; border-radius: 8px; padding: 2px 10px; font-weight: 700; font-family: "Barlow Condensed", sans-serif; font-size: 18px; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; border-radius: 6px; padding: 1px 8px; font-weight: 600; font-family: "Barlow Condensed", sans-serif; font-size: 16px; white-space: nowrap; }
 .k-open { background: var(--open); color: var(--openI); }
 .k-close { background: var(--close); color: var(--closeI); }
 .k-mid { background: var(--mid); color: var(--midI); }
@@ -72,10 +72,14 @@ main.center { min-height: 100vh; display: grid; place-items: center; }
 
 /* my shifts */
 .hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; margin-bottom: 22px; }
-.next { background: var(--accent-soft); color: var(--ink); border: 1px solid var(--line); border-radius: 18px; padding: 22px; position: relative; overflow: hidden; }
+.next { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin-bottom: 12px; }
+.next .when { font-family: "Barlow Condensed", sans-serif; font-size: 30px; font-weight: 600; line-height: 1.1; }
+.next .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; font-size: 19px; }
+.next .lunch { color: var(--mut); }
+.next .sub { margin: 6px 0 0; font-size: 15px; }
 .next .lbl { color: var(--mut); font-size: 15px; }
 .next .big { font-family: "Barlow Condensed"; font-size: clamp(40px, 7vw, 56px); line-height: 1; font-weight: 700; margin: 6px 0; }
-.next .slot { display: inline-block; background: var(--accent); color: var(--onpri); font-family: "Barlow Condensed"; font-weight: 700; font-size: 22px; border-radius: 8px; padding: 2px 12px; }
+.next .slot { display: inline-block; font-family: "Barlow Condensed"; font-weight: 600; font-size: 22px; border-radius: 8px; padding: 1px 10px; }
 .hero-time { font-size: 24px; font-weight: 600; }
 .crew-line { margin: 6px 0 0; color: var(--mut); font-size: 15px; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-content: start; }
@@ -94,12 +98,13 @@ main.center { min-height: 100vh; display: grid; place-items: center; }
 
 /* day */
 .step { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.step h2 { margin: 0; flex: 1; text-align: center; }
-.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+.step h2 { margin: 0; text-align: center; }
+.step-title { flex: 1; text-align: center; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 12px; }
 .crew { list-style: none; margin: 0; padding: 0; }
-.crew li { display: grid; grid-template-columns: 86px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.crew li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 0; }
 .crew li:last-child { border-bottom: 0; }
-.crew .nm { font-weight: 600; font-size: 18px; }
+.crew .nm { font-weight: 500; font-size: 17px; }
 .crew .ln { font-size: 14px; color: var(--mut); white-space: nowrap; text-align: right; }
 .me { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
 .closed { background: var(--soft); border-radius: 16px; padding: 40px 20px; text-align: center; margin-top: 14px; }
@@ -118,7 +123,7 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g tr.we th.d, .g tr.we td { background: var(--soft); }
 .g tr.tdy th.d { box-shadow: inset 3px 0 var(--accent); }
 .g td.c { min-width: 52px; height: 40px; }
-.g td.c button { all: unset; display: block; width: 100%; height: 40px; line-height: 40px; font-family: "Barlow Condensed"; font-weight: 700; font-size: 17px; cursor: default; }
+.g td.c button { all: unset; display: block; width: 100%; height: 40px; line-height: 40px; font-family: "Barlow Condensed"; font-weight: 600; font-size: 16px; cursor: default; }
 .g td.c.edit button { cursor: pointer; }
 .g td.c.edit button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .g td.k-open { background: var(--open); } .g td.k-open button { color: var(--openI); }
@@ -129,6 +134,43 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g td.mc.dup { box-shadow: inset 0 0 0 2px var(--bad); }
 .g td.evs { text-align: left; padding: 0 10px; font-size: 14px; color: var(--mut); }
 .g td.span { color: var(--mut); font-style: italic; }
+
+/* My shifts: summary line, More menu, day list */
+.summary { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin: 0 0 16px; font-size: 15px; }
+.more { position: relative; }
+.more summary { list-style: none; display: inline-flex; align-items: center; }
+.more summary::-webkit-details-marker { display: none; }
+.more .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.08); padding: 6px; min-width: 190px; display: grid; }
+.more .menu button { all: unset; cursor: pointer; padding: 10px 12px; border-radius: 8px; font-size: 15px; }
+.more .menu button:hover, .more .menu button:focus-visible { background: var(--soft); }
+.days { list-style: none; margin: 0; padding: 0; }
+.days li { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 2px 12px; align-items: center; padding: 9px 6px; border-radius: 8px; }
+.days li.wk { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 14px; border-radius: 0; }
+.days li.today { background: var(--accent-soft); }
+.days li.past { opacity: .5; }
+.days li.off { padding-top: 4px; padding-bottom: 4px; color: var(--mut); font-size: 14px; }
+.days li.off.wk { padding-top: 10px; }
+.days .dw { color: var(--mut); font-size: 14px; white-space: nowrap; }
+.days .dw b { color: var(--ink); font-weight: 600; font-size: 16px; }
+.days li.off .dw b { color: var(--mut); font-weight: 400; font-size: 14px; }
+.days .what { font-size: 16px; }
+.days .evt { grid-column: 2; font-size: 13px; color: var(--mut); }
+.days .days-more { display: block; padding: 0 6px 8px; }
+
+/* Day tab: lunch shown once per pair */
+.lgroup + .lgroup { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.lunchlbl { font-size: 12px; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+
+/* Month: toolbar */
+.monthbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 2px 0 10px; }
+.more .menu button:disabled { color: var(--mut); cursor: default; background: none; }
+.legend .chip { font-size: 14px; }
+
+/* Month: Just me / Everyone */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--card); }
+.seg button { all: unset; cursor: pointer; padding: 6px 14px; border-radius: 999px; font-size: 14px; color: var(--mut); min-height: 24px; }
+.seg button.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.seg button:focus-visible { outline: 2px solid var(--accent); }
 
 /* rules, counts, publishing */
 .rule-key { box-shadow: inset 0 0 0 2px var(--amber); padding: 0 8px; border-radius: 4px; }
@@ -194,7 +236,7 @@ label.check input { width: 22px; height: 22px; }
   .li { grid-template-columns: 52px minmax(0, 1fr); }
   .acts { grid-column: 2; justify-content: flex-start; }
   .stat b { font-size: 30px; }
-  .crew li { grid-template-columns: 76px minmax(0, 1fr); }
-  .crew .ln { grid-column: 2; text-align: left; }
+  .crew li { grid-template-columns: 48px minmax(0, 1fr); }
+  .days li { grid-template-columns: 60px minmax(0, 1fr); }
   .brand h1 { font-size: 22px; }
 }
