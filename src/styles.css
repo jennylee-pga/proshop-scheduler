@@ -192,6 +192,8 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g tr.cnt td.na { color: var(--mut); font-weight: 400; }
 .g td.c.askoff { background: repeating-linear-gradient(135deg, var(--soft) 0 5px, var(--card) 5px 10px); }
 .g td.c.reqd, .g td.mc.reqd { box-shadow: inset 0 0 0 2px var(--ink); }
+.chip.reqd { box-shadow: 0 0 0 2px var(--ink); }
+.reqoff { box-shadow: 0 0 0 2px var(--ink); border-radius: 6px; padding: 0 8px; color: var(--ink); }
 .reqd-key { box-shadow: inset 0 0 0 2px var(--ink); padding: 0 8px; border-radius: 4px; }
 .askoff-key { background: repeating-linear-gradient(135deg, var(--soft) 0 5px, var(--card) 5px 10px); border: 1px solid var(--line); padding: 0 8px; border-radius: 4px; }
 .g tr.cnt td.over { background: var(--badbg); color: var(--bad); font-weight: 700; }

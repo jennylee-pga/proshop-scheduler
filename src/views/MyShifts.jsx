@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import Chip from '../components/Chip.jsx'
 import { DOW, clock, code, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, kind, leadOf, monthName, pd, short, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
-import { weekKey } from '../lib/rules.js'
+import { approvedOff, isRequested, weekKey } from '../lib/rules.js'
 
 // What staff open most: when do I work next, and when's my lunch. Everything else is secondary.
 export default function MyShifts({ ctx }) {
@@ -29,6 +29,7 @@ export default function MyShifts({ ctx }) {
   const mine = days.flatMap((d) => issues(d).filter((i) => (i.who || []).includes(me.name)).map((i) => ({ d, i })))
   const past = all.filter((x) => x.d.date < T)
   const shown = showPast ? all : all.filter((x) => x.d.date >= T)
+  const off = approvedOff(ctx.reqs, ctx.dayReqs)
 
   async function copy() {
     try { await navigator.clipboard.writeText(copyText(days, types, me.name)); ctx.toast('Copied. Paste it anywhere.') }
@@ -101,13 +102,14 @@ export default function MyShifts({ ctx }) {
           const when = <span className="dw"><span>{DOW[dd.getDay()]}</span> <b>{dd.getDate()}</b></span>
           if (d.closed || !hasShifts(d) || !working(l)) {
             const txt = d.closed ? (d.banner || 'Closed') : !hasShifts(d) ? (d.banner || 'No shifts posted') : 'Off'
-            return <li key={d.date} className={`${cls}off`}>{when}<span className="what">{txt}</span>{ev && <span className="evt">{ev}</span>}</li>
+            const asked = txt === 'Off' && isRequested(off, d.date, me.name, l)
+            return <li key={d.date} className={`${cls}off`}>{when}<span className="what">{asked ? <span className="reqoff" title="From a request">Off</span> : txt}</span>{ev && <span className="evt">{ev}</span>}</li>
           }
           const st = stationText(stationOf(types, d, l))
           return (
             <li key={d.date} className={cls}>
               {when}
-              <span className="what"><Chip label={code(l)} k={kind(l)} /> {clock(i.start)}–{clock(i.end)}{i.lunch && <span className="muted"> · lunch {clock(i.lunch)}</span>}{st && <span className="muted"> · {st}</span>}</span>
+              <span className="what"><Chip label={code(l)} k={kind(l)} req={isRequested(off, d.date, me.name, l)} /> {clock(i.start)}–{clock(i.end)}{i.lunch && <span className="muted"> · lunch {clock(i.lunch)}</span>}{st && <span className="muted"> · {st}</span>}</span>
               {ev && <span className="evt">{ev}</span>}
             </li>
           )

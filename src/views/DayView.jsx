@@ -1,3 +1,4 @@
+import { approvedOff, isRequested } from '../lib/rules.js'
 import { KIND_NAME, clock, code, fmt, hasShifts, info, issues, kind, leadOf, slotNum, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
 
 export default function DayView({ ctx }) {
@@ -34,6 +35,7 @@ export default function DayView({ ctx }) {
   const iss = issues(d).filter((i) => isManager || i.t === 'open')
   const entries = Object.entries(d.shifts || {})
   const amOff = !working((d.shifts || {})[me.name])
+  const reqOff = approvedOff(ctx.reqs, ctx.dayReqs)
 
   // One card per kind of shift. Lunches go out in pairs, so the lunch time is shown once above each pair.
   const crew = (k, title) => {
@@ -54,7 +56,7 @@ export default function DayView({ ctx }) {
             <ul className="crew">
               {grp.people.map(([n, l]) => (
                 <li key={n} className={n === me.name ? 'me' : ''}>
-                  <span className={`chip k-${k}`}>{code(l)}</span>
+                  <span className={`chip k-${k}${isRequested(reqOff, d.date, n, l) ? ' reqd' : ''}`} title={isRequested(reqOff, d.date, n, l) ? 'From a request' : undefined}>{code(l)}</span>
                   <span className="nm">{n}{leadOf(types, l) && <span className="muted small"> · {leadOf(types, l).toLowerCase()}</span>}</span>
                 </li>
               ))}

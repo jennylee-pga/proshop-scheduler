@@ -263,7 +263,9 @@ export function FillDialog({ ctx, onClose }) {
       if (!pattern) throw new Error('Still loading')
       const redo = mode === 'redo'
       const start = redo ? clearForRegenerate({ days, staff: staffForFill, from: T }) : days
-      const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo })
+      // Shaw and Jenny (the people scheduled by hand) work opposite shifts: one opens, the other closes.
+      const opposite = handPicked.length === 2 ? [handPicked.map((p) => p.name)] : []
+      const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo, opposite })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
@@ -291,6 +293,9 @@ export function FillDialog({ ctx, onClose }) {
               <span>{p.name} <span className="muted small">{include.includes(p.name) ? '· Fill draft schedules them this time' : '· left as you scheduled them'}</span></span>
             </label>
           ))}
+          {handPicked.length === 2 && include.length > 0 && (
+            <span className="muted small">On days they both work, {handPicked[0].name} and {handPicked[1].name} get opposite shifts: one opens, the other closes.</span>
+          )}
         </div>
       )}
       {mode === 'redo' && (

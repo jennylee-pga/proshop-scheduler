@@ -4,6 +4,10 @@ import { DOW, DOWL, SHOW_STATIONS, fmt, hasShifts, info, iso, kind, leadOf, pd, 
 export const MIN_CLOSERS = 4
 export const MAX_AT_LUNCH = 2
 export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
+// Pairs whose days off must not overlap: one of the two works every day, except a day both have off
+// every week (Jeremy and Abelino both have Sundays off). Fill draft only places people it's scheduling,
+// so for Shaw and Jenny this applies when they're switched on in the Fill dialog.
+export const COVER_PAIRS = [['Jeremy', 'Abelino'], ['Shaw', 'Jenny']]
 
 // Short tag for a column header, e.g. "Opens · Sun off".
 export function ruleTag(p) {
@@ -63,6 +67,13 @@ export function ruleIssues(d, byName, off, types) {
     ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l), types).map((msg) => ({ t: 'rule', msg: `${msg}, but is on ${l}`, who: [n] })))
   const ls = Object.entries(d.shifts).filter(([, l]) => working(l))
   if (!ls.length) return out
+  const dow = pd(d.date).getDay()
+  for (const [a, b] of COVER_PAIRS) {
+    const pa = byName[a], pb = byName[b]
+    if (!pa?.active || !pb?.active || !(a in d.shifts) || !(b in d.shifts)) continue
+    const bothUsuallyOff = (pa.days_off || []).includes(dow) && (pb.days_off || []).includes(dow)
+    if (!bothUsuallyOff && !working(d.shifts[a]) && !working(d.shifts[b])) out.push({ t: 'cover', msg: `${a} and ${b} are both off (one of them should work)`, who: [a, b] })
+  }
   const closers = ls.filter(([, l]) => kind(l) === 'close').length
   if (closers < MIN_CLOSERS) out.push({ t: 'closers', msg: `Only ${closers} closer${closers === 1 ? '' : 's'} (need at least ${MIN_CLOSERS})` })
   const lunch = {}
@@ -136,7 +147,19 @@ export function patternFrom(days) {
 // Only people in the equal share are placed; everyone else (e.g. Jenny, Shaw) is scheduled by hand.
 // Picks whoever has the fewest shifts that week, then that month, then didn't work the day before.
 // shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
-export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false }) {
+// opposite = pairs of names who must work opposite shifts on days they both work (one opens, the other
+// closes), e.g. [['Shaw', 'Jenny']]. They also aren't given mids, since a mid is neither.
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = [], cover = COVER_PAIRS }) {
+  const partnerOf = {}
+  for (const [a, b] of opposite) { partnerOf[a] = b; partnerOf[b] = a }
+  const OPP = { open: 'close', close: 'open' }
+  const pairOk = (p, l, shifts) => {
+    const mate = partnerOf[p.name]
+    if (!mate) return true
+    if (kind(l) === 'mid') return false
+    const mk = kind(shifts[mate])
+    return mk === 'off' || OPP[mk] === kind(l)
+  }
   const people = staff.filter((p) => p.active && p.on_schedule)
   const pool = people.filter((p) => p.equal_share !== false)
   const rank = Object.fromEntries(pool.map((p, i) => [p.name, shuffle ? Math.random() : (p.sort ?? i)]))
@@ -182,9 +205,26 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       // Pass 1: the minimum closers plus the lead shifts (O1 opening, C10 closing procedure).
       ? [...new Set([...closes.slice(0, Math.min(want.close, MIN_CLOSERS)), ...all.filter((l) => leadOf(types, l))])]
       : [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]).filter((l) => !taken.has(l))
-    for (const l of need) {
+    // Pass 1 also makes sure one of each cover pair (Jeremy / Abelino) works, so their days off don't overlap.
+    // Whoever has fewer days that week takes it, so their days off alternate.
+    if (pass === 1) for (const pair of cover) {
+      // Only people Fill draft is scheduling can be placed; if the other one was scheduled by hand
+      // and is off, the one being scheduled covers the day.
+      const members = pool.filter((p) => pair.includes(p.name))
+      if (!members.length || pair.some((n) => working(shifts[n]))) continue
+      let pick = null
+      for (const p of [...members].sort((a, b) => (week[wk + a.name] || 0) - (week[wk + b.name] || 0) || (month[a.name] || 0) - (month[b.name] || 0) || rank[a.name] - rank[b.name])) {
+        if ((week[wk + p.name] || 0) >= MAX_DAYS_PER_WEEK) continue
+        const l = [...all].reverse().find((x) => !taken.has(x) && pairOk(p, x, shifts) && !ruleBreaks(p, d.date, x, off, stationOf(types, d, x), types).length)
+        if (l) { pick = [p, l]; break }
+      }
+      if (!pick) continue
+      const [p, l] = pick
+      shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk); filled++; touched = true
+    }
+    for (const l of need.filter((x) => !taken.has(x))) {
       const st = stationOf(types, d, l)
-      const cands = pool.filter((p) => !working(shifts[p.name]) && (week[wk + p.name] || 0) < MAX_DAYS_PER_WEEK &&
+      const cands = pool.filter((p) => !working(shifts[p.name]) && (week[wk + p.name] || 0) < MAX_DAYS_PER_WEEK && pairOk(p, l, shifts) &&
         !ruleBreaks(p, d.date, l, off, st, types).length)
       if (!cands.length) { if (pass === 2) { short.push({ date: d.date, label: l }); if (!unfilled.has(l)) { unfilled.add(l); touched = true } }; continue }
       const worked = (p) => (prev && working((prev.shifts || {})[p.name]) ? 1 : 0)
