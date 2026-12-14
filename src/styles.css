@@ -172,6 +172,16 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .seg button.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .seg button:focus-visible { outline: 2px solid var(--accent); }
 
+/* on/off switch */
+.switch { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; font-weight: 500; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch .track { flex: none; width: 40px; height: 24px; border-radius: 999px; background: var(--line); position: relative; transition: background .15s; }
+.switch .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
+.switch input:checked + .track { background: var(--accent); }
+.switch input:checked + .track .knob { transform: translateX(16px); }
+.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .switch .track, .switch .knob { transition: none; } }
+
 /* rules, counts, publishing */
 .rule-key { box-shadow: inset 0 0 0 2px var(--amber); padding: 0 8px; border-radius: 4px; }
 .g td.rule { box-shadow: inset 0 0 0 2px var(--amber); }
@@ -181,6 +191,8 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g tr.cnt td.lo, .g tr.cnt td.hi { background: var(--amberbg); color: var(--amber); }
 .g tr.cnt td.na { color: var(--mut); font-weight: 400; }
 .g td.c.askoff { background: repeating-linear-gradient(135deg, var(--soft) 0 5px, var(--card) 5px 10px); }
+.g td.c.reqd, .g td.mc.reqd { box-shadow: inset 0 0 0 2px var(--ink); }
+.reqd-key { box-shadow: inset 0 0 0 2px var(--ink); padding: 0 8px; border-radius: 4px; }
 .askoff-key { background: repeating-linear-gradient(135deg, var(--soft) 0 5px, var(--card) 5px 10px); border: 1px solid var(--line); padding: 0 8px; border-radius: 4px; }
 .g tr.cnt td.over { background: var(--badbg); color: var(--bad); font-weight: 700; }
 .g tr.cnt td.evs { font-weight: 400; }

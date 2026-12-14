@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { MAX_DAYS_PER_WEEK, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
+import { MAX_DAYS_PER_WEEK, isRequested, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -76,7 +76,7 @@ export default function MonthGrid({ ctx }) {
         {legendKinds.map((x) => <span key={x.k}><span className={`chip k-${x.k}`}>{x.range}</span> {clock(x.i.start)}–{clock(x.i.end)}</span>)}
         <span>· = off</span>
         {isManager && <><span className="dup-key">red box</span> = conflict</>}
-        {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule <span className="askoff-key">striped</span> = asked for the day off</>}
+        {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule <span className="askoff-key">striped</span> = asked for the day off <span className="reqd-key">black box</span> = from a request</>}
       </div>
       {types.some((t) => t.lead) && <p className="muted small" style={{ margin: '0 0 8px' }}>{types.filter((t) => t.lead).map((t) => `${code(t.label)} runs the ${t.lead.toLowerCase()}`).join(' · ')}</p>}
 
@@ -107,8 +107,9 @@ export default function MonthGrid({ ctx }) {
                       const l = (d.shifts || {})[n] || 'OFF'
                       const rb = isManager ? ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l), types) : []
                       const asked = isManager && (off.has(`${d.date}|${n}`) ? 'off' : off.want.get(`${d.date}|${n}`))
+                      const reqd = isManager && isRequested(off, d.date, n, l)
                       return (
-                        <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : ''}${asked === 'off' && !working(l) ? ' askoff' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}`}>
+                        <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : reqd ? ' reqd' : ''}${asked === 'off' && !working(l) ? ' askoff' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}`}>
                           <button type="button" tabIndex={isManager ? 0 : -1} title={`${n}: ${working(l) ? l : 'Off'}${asked ? ` · asked for ${asked === 'off' ? 'the day off' : asked + 's'}` : ''}${rb.length ? ` (${rb.join('; ')})` : ''}`}
                             onClick={isManager ? () => ctx.openCell(d.date, n) : undefined}>{code(l)}</button>
                         </td>

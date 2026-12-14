@@ -22,6 +22,9 @@ export function ruleTag(p) {
 export function approvedOff(reqs, dayReqs) {
   const off = new Set((reqs || []).filter((r) => r.type === 'timeoff' && r.status === 'approved').map((r) => `${r.date}|${r.from_staff}`))
   off.want = new Map()
+  // Shifts that came from an approved swap or pickup, as "date|name".
+  off.granted = new Set((reqs || []).filter((r) => r.status === 'approved' && (r.type === 'swap' || r.type === 'pickup'))
+    .flatMap((r) => [`${r.date}|${r.from_staff}`, ...(r.type === 'swap' && r.to_staff ? [`${r.date}|${r.to_staff}`] : [])]))
   for (const r of dayReqs || []) {
     const d = pd(r.start_date), end = r.end_date || r.start_date
     for (let i = 0; i < 400 && iso(d) <= end; i++, d.setDate(d.getDate() + 1)) {
@@ -222,6 +225,16 @@ export function clearForRegenerate({ days, staff, from }) {
     const shifts = Object.fromEntries(Object.entries(d.shifts).map(([n, l]) => [n, share.has(n) ? 'OFF' : l]))
     return { ...d, shifts, unfilled: [] }
   })
+}
+
+// Is this cell there because someone asked for it? A requested day off, a requested open/close
+// they got, or a shift from an approved swap or pickup.
+export function isRequested(off, date, name, label) {
+  const k = `${date}|${name}`
+  if (off.has(k) && !working(label)) return true
+  const want = off.want?.get(k)
+  if (want && working(label) && kind(label) === want) return true
+  return working(label) && !!off.granted?.has(k)
 }
 
 export const shortText = (short) => short.map((s) => `${fmt(s.date)} ${s.label}`).join(', ')

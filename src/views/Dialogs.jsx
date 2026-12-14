@@ -228,6 +228,12 @@ export function FillDialog({ ctx, onClose }) {
   const [pattern, setPattern] = useState(null)
   const [source, setSource] = useState('')
   const [mode, setMode] = useState('empty') // 'empty' = fill empty slots, 'redo' = start over
+  // People normally scheduled by hand (outside the equal share, e.g. Shaw and Jenny). Switch one on
+  // to let this fill schedule them too, under the same rules and even split as everyone else.
+  const handPicked = ctx.allStaff.filter((p) => p.active && p.on_schedule && p.equal_share === false)
+  const [include, setInclude] = useState([])
+  const toggle = (n) => setInclude((x) => (x.includes(n) ? x.filter((y) => y !== n) : [...x, n]))
+  const staffForFill = ctx.allStaff.map((p) => (include.includes(p.name) ? { ...p, equal_share: true } : p))
 
   // Start from how many opens and closes each weekday had last month (or this month so far).
   useEffect(() => {
@@ -243,7 +249,7 @@ export function FillDialog({ ctx, onClose }) {
         } catch { /* fall through to defaults */ }
       }
       if (p.every((x) => !x)) src = 'every slot'
-      const clamp = (x) => ({ open: x.open, mid: Math.min(x.mid || 0, max.mid), close: Math.max(x.close, minOf('close')) })
+      const clamp = (x) => ({ open: Math.min(x.open, max.open), mid: Math.min(x.mid || 0, max.mid), close: Math.min(Math.max(x.close, minOf('close')), max.close) })
       if (live) { setPattern(p.map((x) => clamp(x || { open: max.open, mid: 0, close: max.close }))); setSource(src) }
     })()
     return () => { live = false }
@@ -256,8 +262,8 @@ export function FillDialog({ ctx, onClose }) {
     <Modal title={`Fill draft · ${monthName(month)}`} submitLabel={mode === 'redo' ? 'Regenerate' : 'Fill empty slots'} onClose={onClose} onSubmit={async () => {
       if (!pattern) throw new Error('Still loading')
       const redo = mode === 'redo'
-      const start = redo ? clearForRegenerate({ days, staff: ctx.allStaff, from: T }) : days
-      const r = fillDraft({ days: start, staff: ctx.allStaff, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo })
+      const start = redo ? clearForRegenerate({ days, staff: staffForFill, from: T }) : days
+      const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
@@ -275,10 +281,22 @@ export function FillDialog({ ctx, onClose }) {
         <label className="check"><input type="radio" name="fillmode" checked={mode === 'empty'} onChange={() => setMode('empty')} /> <span><b>Fill empty slots</b> <span className="muted small">· keeps every shift already on the grid</span></span></label>
         <label className="check"><input type="radio" name="fillmode" checked={mode === 'redo'} onChange={() => setMode('redo')} /> <span><b>Start over</b> <span className="muted small">· clears and refills everyone in the equal share; each run comes out different</span></span></label>
       </div>
+      {handPicked.length > 0 && (
+        <div className="f">
+          <span style={{ fontWeight: 600, fontSize: 15 }}>Also schedule</span>
+          {handPicked.map((p) => (
+            <label key={p.name} className="switch">
+              <input type="checkbox" role="switch" checked={include.includes(p.name)} onChange={() => toggle(p.name)} />
+              <span className="track" aria-hidden="true"><span className="knob" /></span>
+              <span>{p.name} <span className="muted small">{include.includes(p.name) ? '· Fill draft schedules them this time' : '· left as you scheduled them'}</span></span>
+            </label>
+          ))}
+        </div>
+      )}
       {mode === 'redo' && (
         <div className="note">
           This replaces the shifts of everyone in the equal share from today on, including changes you made by hand and approved swaps or pickups.
-          People outside the equal share (like Jenny and Shaw), past days and closed days stay as they are. Approved time off is still respected.
+          Anyone switched off under "Also schedule", past days and closed days stay as they are. Approved time off is still respected.
           {ctx.published && <> <b>This month is published, so staff will see the new schedule right away.</b></>}
         </div>
       )}
@@ -292,7 +310,7 @@ export function FillDialog({ ctx, onClose }) {
         Works from today on. Follows everyone's days off and shift rules, never puts anyone on O1 or C10 who can't run
         those procedures, never gives anyone more than 5 days in a week, keeps at least {MIN_CLOSERS} closers, skips approved
         time off, and evens out shifts week by week,
-        then across the month. Only people in the equal share are placed, so schedule anyone else (like Jenny and Shaw) by hand.
+        then across the month. Jenny and Shaw are only scheduled when switched on above; otherwise schedule them by hand.
       </p>
       <div>
         <b>Slots to fill each day</b>
