@@ -43,6 +43,7 @@ alter table public.shift_types add column if not exists station_pm text not null
 alter table public.staff add column if not exists stations text[] not null default '{}';      -- stations they can work; empty = any
 alter table public.shift_types add column if not exists lead text not null default '';        -- e.g. 'Opening procedure' for Open 1
 alter table public.staff add column if not exists can_lead boolean not null default true;      -- false = never on a lead shift (Open 1, Close 10)
+alter table public.staff add column if not exists work_days int[] not null default '{}';        -- weekdays they always work unless they asked off; 0 = Sunday
 
 create table if not exists public.days (
   date       date primary key,

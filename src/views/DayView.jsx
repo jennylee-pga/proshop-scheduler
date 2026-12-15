@@ -13,12 +13,12 @@ export default function DayView({ ctx }) {
   const head = (
     <>
       <div className="step">
-        <button className="btn" type="button" onClick={() => step(-1)} disabled={idx === 0} aria-label="Previous day">‹</button>
+        <button className="stepbtn" type="button" onClick={() => step(-1)} disabled={idx === 0} aria-label="Previous day">‹</button>
         <div className="step-title">
           <h2>{fmt(d.date, true)}</h2>
-          <div className="muted small">{d.date === T ? 'Today' : ''}{d.date === T && ev ? ' · ' : ''}{ev}</div>
+          {(d.date === T || ev) && <div className="step-sub">{d.date === T ? 'Today' : ''}{d.date === T && ev ? ' · ' : ''}{ev}</div>}
         </div>
-        <button className="btn" type="button" onClick={() => step(1)} disabled={idx === days.length - 1} aria-label="Next day">›</button>
+        <button className="stepbtn" type="button" onClick={() => step(1)} disabled={idx === days.length - 1} aria-label="Next day">›</button>
       </div>
       <div className="row-flex" style={{ justifyContent: 'center' }}>
         {d.date !== T && days.some((x) => x.date === T) && <button className="btn sm ghost" type="button" onClick={() => ctx.setCur(T)}>Jump to today</button>}
@@ -56,8 +56,9 @@ export default function DayView({ ctx }) {
             <ul className="crew">
               {grp.people.map(([n, l]) => (
                 <li key={n} className={n === me.name ? 'me' : ''}>
+                  <span className="av" aria-hidden="true">{n.slice(0, 1)}</span>
+                  <span className="nm">{n}{leadOf(types, l) && <span className="lead">{leadOf(types, l)}</span>}</span>
                   <span className={`chip k-${k}${isRequested(reqOff, d.date, n, l) ? ' reqd' : ''}`} title={isRequested(reqOff, d.date, n, l) ? 'From a request' : undefined}>{code(l)}</span>
-                  <span className="nm">{n}{leadOf(types, l) && <span className="muted small"> · {leadOf(types, l).toLowerCase()}</span>}</span>
                 </li>
               ))}
             </ul>

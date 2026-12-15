@@ -18,6 +18,7 @@ export function ruleTag(p) {
   if (p.can_lead === false) t.push('No O1/C10')
   if (SHOW_STATIONS && (p.stations || []).length) t.push(p.stations.join('/'))
   if ((p.days_off || []).length) t.push([...p.days_off].sort().map((d) => DOW[d]).join('/') + ' off')
+  if ((p.work_days || []).length) t.push([...p.work_days].sort().map((d) => DOW[d]).join('/') + ' on')
   return t.join(' · ')
 }
 
@@ -68,6 +69,13 @@ export function ruleIssues(d, byName, off, types) {
   const ls = Object.entries(d.shifts).filter(([, l]) => working(l))
   if (!ls.length) return out
   const dow = pd(d.date).getDay()
+  // People who always work this weekday (Shaw and Jenny on Fridays and Saturdays) unless they asked off.
+  for (const [n, l] of Object.entries(d.shifts)) {
+    const p = byName[n]
+    if (p?.active && (p.work_days || []).includes(dow) && !working(l) && !off?.has(`${d.date}|${n}`)) {
+      out.push({ t: 'workday', msg: `${n} always works ${DOWL[dow]}s, but is off`, who: [n] })
+    }
+  }
   for (const [a, b] of COVER_PAIRS) {
     const pa = byName[a], pb = byName[b]
     if (!pa?.active || !pb?.active || !(a in d.shifts) || !(b in d.shifts)) continue
@@ -189,7 +197,8 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   // Two passes: first give every day its minimum closers and its lead shifts, then fill everything else. If there aren't
   // enough people (e.g. everyone already has 5 days that week), the shortage falls on opens and mids, not closers.
   const touchedDates = new Set()
-  for (const pass of [1, 2]) for (const d0 of todo) {
+  // Pass 0: people who always work this weekday (e.g. Shaw and Jenny on Fridays and Saturdays) go on first.
+  for (const pass of [0, 1, 2]) for (const d0 of todo) {
     const d = cur[d0.date]
     const dow = pd(d.date).getDay(), want = pattern[dow] || { open: 0, mid: 0, close: 0 }
     const shifts = { ...Object.fromEntries(people.map((p) => [p.name, 'OFF'])), ...d.shifts }
@@ -201,12 +210,22 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
 
     // Closes and mids first: opens-only people can't take them, so this leaves the opens for them.
     const all = [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]
-    const need = (pass === 1
+    const need = pass === 0 ? [] : (pass === 1
       // Pass 1: the minimum closers plus the lead shifts (O1 opening, C10 closing procedure).
       ? [...new Set([...closes.slice(0, Math.min(want.close, MIN_CLOSERS)), ...all.filter((l) => leadOf(types, l))])]
       : [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]).filter((l) => !taken.has(l))
     // Pass 1 also makes sure one of each cover pair (Jeremy / Abelino) works, so their days off don't overlap.
     // Whoever has fewer days that week takes it, so their days off alternate.
+    if (pass === 0) {
+      const due = pool.filter((p) => (p.work_days || []).includes(dow) && !working(shifts[p.name]) && (week[wk + p.name] || 0) < MAX_DAYS_PER_WEEK)
+        .sort((a, b) => rank[a.name] - rank[b.name])
+      if (pd(d.date).getDate() % 2) due.reverse() // alternate who picks first, so opens and closes trade off
+      for (const p of due) {
+        const l = all.find((x) => !taken.has(x) && pairOk(p, x, shifts) && !ruleBreaks(p, d.date, x, off, stationOf(types, d, x), types).length)
+        if (!l) continue // e.g. they asked for the day off
+        shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk); filled++; touched = true
+      }
+    }
     if (pass === 1) for (const pair of cover) {
       // Only people Fill draft is scheduling can be placed; if the other one was scheduled by hand
       // and is off, the one being scheduled covers the day.

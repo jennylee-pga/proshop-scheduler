@@ -1,7 +1,17 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import Chip from '../components/Chip.jsx'
-import { DOW, clock, code, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, kind, leadOf, monthName, pd, short, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
+import { DOW, MON, iso, clock, code, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, kind, leadOf, monthName, pd, short, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
 import { approvedOff, isRequested, weekKey } from '../lib/rules.js'
+
+// "9:00 AM" -> "9:00am", like the times in the rest of the list.
+const ampm = (t) => String(t || '').replace(/\s*(AM|PM)/i, (m, x) => x.toLowerCase())
+// "14 DEC – 20 DEC" for the Monday-to-Sunday week starting on monday (an ISO date).
+function weekLabel(monday) {
+  const a = pd(monday), b = pd(monday)
+  b.setDate(b.getDate() + 6)
+  const f = (x) => `${x.getDate()} ${MON[x.getMonth()].slice(0, 3).toUpperCase()}`
+  return `${f(a)} – ${f(b)}`
+}
 
 // What staff open most: when do I work next, and when's my lunch. Everything else is secondary.
 export default function MyShifts({ ctx }) {
@@ -86,35 +96,38 @@ export default function MyShifts({ ctx }) {
         </div>
       )}
 
-      <ul className="days">
+      <div className="sched">
         {past.length > 0 && (
-          <li className="days-more">
-            <button type="button" className="linkish small" onClick={() => setShowPast((v) => !v)}>
-              {showPast ? 'Hide earlier days' : `Show earlier days (${past.length})`}
-            </button>
-          </li>
+          <button type="button" className="sched-more" onClick={() => setShowPast((v) => !v)}>
+            {showPast ? 'Hide earlier days' : `Show earlier days (${past.length})`}
+          </button>
         )}
         {shown.map(({ d, l }, k) => {
           const dd = pd(d.date), i = info(types, l)
-          const newWeek = k > 0 && weekKey(d.date) !== weekKey(shown[k - 1].d.date)
-          const ev = (d.events || []).join(', ')
-          const cls = `${d.date < T ? 'past ' : ''}${d.date === T ? 'today ' : ''}${newWeek ? 'wk ' : ''}`
-          const when = <span className="dw"><span>{DOW[dd.getDay()]}</span> <b>{dd.getDate()}</b></span>
-          if (d.closed || !hasShifts(d) || !working(l)) {
-            const txt = d.closed ? (d.banner || 'Closed') : !hasShifts(d) ? (d.banner || 'No shifts posted') : 'Off'
-            const asked = txt === 'Off' && isRequested(off, d.date, me.name, l)
-            return <li key={d.date} className={`${cls}off`}>{when}<span className="what">{asked ? <span className="reqoff" title="From a request">Off</span> : txt}</span>{ev && <span className="evt">{ev}</span>}</li>
-          }
-          const st = stationText(stationOf(types, d, l))
+          const wk = weekKey(d.date)
+          const band = k === 0 || wk !== weekKey(shown[k - 1].d.date)
+          const ev = (d.events || []).join(' · ')
+          const isOff = d.closed || !hasShifts(d) || !working(l)
+          const txt = d.closed ? (d.banner || 'Closed') : !hasShifts(d) ? (d.banner || 'No shifts posted') : 'Off'
+          const req = isRequested(off, d.date, me.name, l)
+          const lead = !isOff && leadOf(types, l)
+          const st = !isOff && stationText(stationOf(types, d, l))
+          const sub = [!isOff && i.lunch && `Lunch ${ampm(i.lunch)}`, lead && lead, st, ev].filter(Boolean).join(' · ')
           return (
-            <li key={d.date} className={cls}>
-              {when}
-              <span className="what"><Chip label={code(l)} k={kind(l)} req={isRequested(off, d.date, me.name, l)} /> {clock(i.start)}–{clock(i.end)}{i.lunch && <span className="muted"> · lunch {clock(i.lunch)}</span>}{st && <span className="muted"> · {st}</span>}</span>
-              {ev && <span className="evt">{ev}</span>}
-            </li>
+            <Fragment key={d.date}>
+              {band && <div className="wkband">{weekLabel(wk)}</div>}
+              <div className={`srow${isOff ? ' off' : ''}${d.date === T ? ' today' : ''}${d.date < T ? ' past' : ''}${k % 2 ? ' alt' : ''}`}>
+                <div className="dblock"><span>{DOW[dd.getDay()].toUpperCase()}</span><b>{dd.getDate()}</b><span>{MON[dd.getMonth()].slice(0, 3).toUpperCase()}</span></div>
+                <div className="sbody">
+                  <div className="stitle">{isOff ? (req && txt === 'Off' ? <span className="reqoff" title="From a request">Off</span> : txt) : <Chip label={l} k={kind(l)} req={req} />}</div>
+                  {sub && <div className="ssub">{sub}</div>}
+                </div>
+                {!isOff && <div className="stime"><span>{ampm(i.start)}</span><span>{ampm(i.end)}</span></div>}
+              </div>
+            </Fragment>
           )
         })}
-      </ul>
+      </div>
     </>
   )
 }

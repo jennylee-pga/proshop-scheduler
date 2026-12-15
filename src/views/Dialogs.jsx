@@ -155,6 +155,8 @@ export function StaffDialog({ ctx, person, onClose }) {
   const allStations = stationList(ctx.types)
   const toggleStation = (s) => setOkStations((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]))
   const toggleDay = (d) => setDaysOff((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
+  const [workDays, setWorkDays] = useState(person?.work_days || [])
+  const toggleWork = (d) => setWorkDays((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
   const self = person && person.id === ctx.me.id
 
   return (
@@ -162,7 +164,7 @@ export function StaffDialog({ ctx, person, onClose }) {
       const mail = email.trim().toLowerCase()
       if (role === 'manager' && !mail) throw new Error('Managers need a sign-in email')
       const row = { email: role === 'manager' ? mail : null, role, on_schedule: onSchedule, active,
-        days_off: daysOff, shift_kind: shiftKind, equal_share: equalShare, stations: okStations, can_lead: canLead }
+        days_off: daysOff, work_days: workDays, shift_kind: shiftKind, equal_share: equalShare, stations: okStations, can_lead: canLead }
       if (isNew) {
         if (!name.trim()) throw new Error('Enter a name')
         const maxSort = Math.max(0, ...ctx.staff.map((s) => s.sort || 0))
@@ -193,6 +195,14 @@ export function StaffDialog({ ctx, person, onClose }) {
           <div className="days-pick">
             {DOW.map((d, i) => (
               <label key={d}><input type="checkbox" checked={daysOff.includes(i)} onChange={() => toggleDay(i)} aria-label={DOWL[i]} />{d}</label>
+            ))}
+          </div>
+        </div>
+        <div className="f" role="group" aria-label="Days they always work">
+          <span style={{ fontWeight: 600, fontSize: 15 }}>Always works <span className="muted small">(unless they ask for the day off)</span></span>
+          <div className="days-pick">
+            {DOW.map((d, i) => (
+              <label key={d}><input type="checkbox" checked={workDays.includes(i)} disabled={daysOff.includes(i)} onChange={() => toggleWork(i)} aria-label={`Always works ${DOWL[i]}`} />{d}</label>
             ))}
           </div>
         </div>
