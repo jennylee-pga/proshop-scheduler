@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { supabase, must } from '../supabase.js'
-import { DOW, byDay, clock, typesFor, timesSource, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
+import { DOW, byDay, clock, eventLeads, eventsText, typesFor, timesSource, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
 import { RULE_NAMES, MAX_DAYS_PER_WEEK, weekKey, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
@@ -115,6 +115,7 @@ export default function MonthGrid({ ctx }) {
             {rows.map((d, di) => {
               const dd = pd(d.date), we = dd.getDay() === 0 || dd.getDay() === 6
               const newWeek = di === 0 || weekKey(d.date) !== weekKey(rows[di - 1].date)
+              const evLead = d.edge ? {} : eventLeads(d)
               const flagged = new Set(isManager && !d.edge ? issues(d).filter((i) => i.t !== 'open').flatMap((i) => i.who || []) : [])
               const wk = weekEnd[d.date]
               return (
@@ -130,7 +131,7 @@ export default function MonthGrid({ ctx }) {
                     {d.closed || !hasShifts(d)
                       ? <td className="span" colSpan={cols.length}>{d.banner || 'Closed'}</td>
                       : cols.map((n) => { const l = (d.shifts || {})[n] || 'OFF'; return <td key={n} className={`c k-${kind(l)}`}><span>{code(l)}</span></td> })}
-                    <td className="evs">{(d.events || []).join(', ')}</td>
+                    <td className="evs">{eventsText(d, ', ')}</td>
                   </tr>
                 ) : (
                 <tr className={`${we ? 'we' : ''}${d.date === T ? ' tdy' : ''}${newWeek ? ' wkfirst' : ''}`}>
@@ -143,16 +144,16 @@ export default function MonthGrid({ ctx }) {
                       const asked = isManager && (off.has(`${d.date}|${n}`) ? 'off' : off.want.get(`${d.date}|${n}`))
                       const reqd = isRequested(off, d.date, n, l)
                       return (
-                        <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : reqd ? ' reqd' : ''}${asked === 'off' && !working(l) ? ' askoff' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}`}>
-                          <button type="button" tabIndex={isManager ? 0 : -1} title={`${n}: ${working(l) ? l : 'Off'}${asked ? ` · asked for ${asked === 'off' ? 'the day off' : asked + 's'}` : ''}${rb.length ? ` (${rb.join('; ')})` : ''}`}
+                        <td key={n} className={`c k-${kind(l)}${flagged.has(n) ? ' dup' : rb.length ? ' rule' : reqd ? ' reqd' : ''}${asked === 'off' && !working(l) ? ' askoff' : ''}${n === me.name ? ' mc' : ''}${isManager ? ' edit' : ''}${evLead[n] ? ' evlead' : ''}`}>
+                          <button type="button" tabIndex={isManager ? 0 : -1} title={`${n}: ${working(l) ? l : 'Off'}${asked ? ` · asked for ${asked === 'off' ? 'the day off' : asked + 's'}` : ''}${rb.length ? ` (${rb.join('; ')})` : ''}${evLead[n] ? ` · Leads ${evLead[n].join(', ')}` : ''}`}
                             onClick={isManager ? () => ctx.openCell(d.date, n) : undefined}>{code(l)}</button>
                         </td>
                       )
                     })}
                   <td className={`evs${isManager ? ' edit' : ''}`}>
                     {isManager
-                      ? <button type="button" className="evbtn" title="Add or change events" onClick={() => ctx.openDay(d.date)}>{(d.events || []).join(', ') || <span className="evadd">+ Event</span>}</button>
-                      : (d.events || []).join(', ')}
+                      ? <button type="button" className="evbtn" title="Add or change events and their leads" onClick={() => ctx.openDay(d.date)}>{(d.events || []).length ? <EventList d={d} showOff /> : <span className="evadd">+ Event</span>}</button>
+                      : <EventList d={d} />}
                   </td>
                 </tr>
                 )}
@@ -183,6 +184,17 @@ function ExcelButton({ ctx }) {
       {busy ? 'Preparing…' : `Excel file${ctx.published ? '' : ' · publish first'}`}
     </button>
   )
+}
+
+// Events in the Events column, with each event's lead in red. showOff = say when the lead is off that day.
+function EventList({ d, showOff }) {
+  return (d.events || []).map((e, i) => {
+    const who = (d.event_leads || {})[e]
+    const off = who && !working((d.shifts || {})[who])
+    return (
+      <Fragment key={e}>{i > 0 && ', '}{e}{who && <> <span className="evlead-name" title={`${who} leads ${e}`}>{who}</span>{showOff && off && <span className="evlead-off"> (off)</span>}</>}</Fragment>
+    )
+  })
 }
 
 const short3 = (x) => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getMonth()]

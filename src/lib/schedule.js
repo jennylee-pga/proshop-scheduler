@@ -66,6 +66,16 @@ export function typesFor(types, changes, month) {
   return types.map((t) => (rows[t.label] ? { ...t, start_time: rows[t.label].start_time, end_time: rows[t.label].end_time, lunch: rows[t.label].lunch } : t))
 }
 
+// Event leads on a day: d.event_leads = { "Ladies Ball Toss": "Abbie" }. Only events still on the day count.
+export function eventLeads(d) {
+  const ev = d?.events || [], m = d?.event_leads || {}
+  const out = {}
+  for (const e of ev) if (m[e]) (out[m[e]] = out[m[e]] || []).push(e)
+  return out // { Abbie: ["Ladies Ball Toss"] }
+}
+// "Ladies Ball Toss (lead: Abbie) · Men's Ball Toss" for plain-text places (Excel, calendar).
+export const eventsText = (d, sep = ' · ') => (d?.events || []).map((e) => (d.event_leads || {})[e] ? `${e} (lead: ${d.event_leads[e]})` : e).join(sep)
+
 export function info(types, l) {
   const t = types.find((x) => x.label === l)
   if (t) return { label: l, kind: t.kind, start: t.start_time, end: t.end_time, lunch: t.lunch }

@@ -1,7 +1,7 @@
 // Builds the printable Excel version of a month: dates down the side, staff across the top,
 // events on the right, shift times and lunch order underneath. Landscape, one page wide.
 import { isRequested, weekKey } from './rules.js'
-import { DOW, MON, byDay, code, hasShifts, info, kind, monthName, pd, stationList, stationOf, working } from './schedule.js'
+import { DOW, MON, byDay, code, hasShifts, info, kind, monthName, pd, stationList, stationOf, working, eventLeads, eventsText } from './schedule.js'
 
 const C = {
   ink: 'FF1D211F', mut: 'FF6B736E', line: 'FFD9DDDA', head: 'FFEDF5F0', headInk: 'FF2D5C44',
@@ -89,15 +89,19 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off, edg
       ws.mergeCells(r, 3, r, gridStaff.length + 2)
       base(row.getCell(3), { value: d.banner || 'Closed', font: { italic: true, bold: true, size: 11, color: { argb: C.mut } } })
     } else {
+      const evLead = d.edge ? {} : eventLeads(d)
       gridStaff.forEach((n, i) => {
         const l = (d.shifts || {})[n] || 'OFF', k = kind(l)
         if (off && !d.edge && isRequested(off, d.date, n, l)) asked.push([r, i + 3])
-        base(row.getCell(i + 3), working(l)
-          ? { value: l, fill: fill(kfill[k]), font: { bold: true, size: 11, color: { argb: kink[k] } } }
-          : { value: 'OFF', font: { size: 10, color: { argb: 'FFA6ADA9' } } })
+        base(row.getCell(i + 3), evLead[n]
+          // Event lead for the day: red text on light red, as in the app.
+          ? { value: working(l) ? l : 'OFF', fill: fill('FFFEE2E2'), font: { bold: true, size: 11, color: { argb: 'FFB91C1C' } } }
+          : working(l)
+            ? { value: l, fill: fill(kfill[k]), font: { bold: true, size: 11, color: { argb: kink[k] } } }
+            : { value: 'OFF', font: { size: 10, color: { argb: 'FFA6ADA9' } } })
       })
     }
-    const ev = [...(d.events || []), ...((d.unfilled || []).length ? [`Needs cover: ${d.unfilled.join(', ')}`] : [])].join(' · ')
+    const ev = [...(eventsText(d) ? [eventsText(d)] : []), ...((d.unfilled || []).length ? [`Needs cover: ${d.unfilled.join(', ')}`] : [])].join(' · ')
     base(row.getCell(nCols), { value: ev, alignment: { horizontal: 'left', vertical: 'middle', wrapText: true }, font: { size: 10, color: { argb: C.ink } } })
     if (ev.length > 34) row.height = 28
     r++
@@ -134,6 +138,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off, edg
   // Explain the black boxes in the header line, so the sheet still prints on one page.
   if (asked.length) ws.getCell(2, 1).value = `${ws.getCell(2, 1).value}   ·   Black box = from a request`
   if (prevEdge.length || nextEdge.length) ws.getCell(2, 1).value = `${ws.getCell(2, 1).value}   ·   Gray = other month`
+  if (days.some((d) => Object.keys(eventLeads(d)).length)) ws.getCell(2, 1).value = `${ws.getCell(2, 1).value}   ·   Red = event lead`
   stationsSheet(wb, { month, days, types })
   return wb
 }

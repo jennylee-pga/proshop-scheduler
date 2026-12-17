@@ -1,5 +1,5 @@
 import { approvedOff, isRequested } from '../lib/rules.js'
-import { KIND_NAME, clock, code, fmt, hasShifts, info, issues, kind, leadOf, slotNum, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
+import { KIND_NAME, clock, code, eventLeads, eventsText, fmt, hasShifts, info, issues, kind, leadOf, slotNum, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
 
 export default function DayView({ ctx }) {
   const { days, types, me, isManager } = ctx
@@ -8,7 +8,7 @@ export default function DayView({ ctx }) {
   const idx = Math.max(0, days.findIndex((d) => d.date === ctx.cur))
   const d = days[idx]
   const step = (k) => { const n = days[idx + k]; if (n) ctx.setCur(n.date) }
-  const ev = (d.events || []).join(' · ')
+  const ev = eventsText(d)
 
   const head = (
     <>
@@ -36,6 +36,7 @@ export default function DayView({ ctx }) {
   const entries = Object.entries(d.shifts || {})
   const amOff = !working((d.shifts || {})[me.name])
   const reqOff = approvedOff(ctx.reqs, ctx.dayReqs)
+  const evLead = eventLeads(d)
 
   // One card per kind of shift. Lunches go out in pairs, so the lunch time is shown once above each pair.
   const crew = (k, title) => {
@@ -55,9 +56,9 @@ export default function DayView({ ctx }) {
             <div className="lunchlbl">{grp.lunch ? `Lunch ${clock(grp.lunch)}` : 'No lunch set'}</div>
             <ul className="crew">
               {grp.people.map(([n, l]) => (
-                <li key={n} className={n === me.name ? 'me' : ''}>
+                <li key={n} className={`${n === me.name ? 'me' : ''}${evLead[n] ? ' evlead' : ''}`}>
                   <span className="av" aria-hidden="true">{n.slice(0, 1)}</span>
-                  <span className="nm">{n}{leadOf(types, l) && <span className="lead">{leadOf(types, l)}</span>}</span>
+                  <span className="nm">{n}{leadOf(types, l) && <span className="lead">{leadOf(types, l)}</span>}{evLead[n] && <span className="evlead-tag">Leads {evLead[n].join(', ')}</span>}</span>
                   <span className={`chip k-${k}${isRequested(reqOff, d.date, n, l) ? ' reqd' : ''}`} title={isRequested(reqOff, d.date, n, l) ? 'From a request' : undefined}>{code(l)}</span>
                 </li>
               ))}

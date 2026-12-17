@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import Chip from '../components/Chip.jsx'
-import { DOW, MON, iso, clock, code, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, kind, leadOf, monthName, pd, short, span, stationOf, stationText, todayIso, working } from '../lib/schedule.js'
+import { DOW, MON, iso, clock, code, copyText, downloadFile, fmt, hasShifts, hours, icsText, info, issues, kind, leadOf, monthName, pd, short, span, stationOf, stationText, todayIso, working, eventLeads, eventsText } from '../lib/schedule.js'
 import { approvedOff, isRequested, weekKey } from '../lib/rules.js'
 
 // "9:00 AM" -> "9:00am", like the times in the rest of the list.
@@ -106,7 +106,8 @@ export default function MyShifts({ ctx }) {
           const dd = pd(d.date), i = info(types, l)
           const wk = weekKey(d.date)
           const band = k === 0 || wk !== weekKey(shown[k - 1].d.date)
-          const ev = (d.events || []).join(' · ')
+          const ev = eventsText(d)
+          const myLead = (eventLeads(d)[me.name] || []).join(', ')
           const isOff = d.closed || !hasShifts(d) || !working(l)
           const txt = d.closed ? (d.banner || 'Closed') : !hasShifts(d) ? (d.banner || 'No shifts posted') : 'Off'
           const req = isRequested(off, d.date, me.name, l)
@@ -120,6 +121,7 @@ export default function MyShifts({ ctx }) {
                 <div className="dblock"><span>{DOW[dd.getDay()].toUpperCase()}</span><b>{dd.getDate()}</b><span>{MON[dd.getMonth()].slice(0, 3).toUpperCase()}</span></div>
                 <div className="sbody">
                   <div className="stitle">{isOff ? (req && txt === 'Off' ? <span className="reqoff" title="From a request">Off</span> : txt) : <Chip label={l} k={kind(l)} req={req} />}</div>
+                  {myLead && <div className="ssub"><span className="evlead-tag">You lead {myLead}</span></div>}
                   {sub && <div className="ssub">{sub}</div>}
                 </div>
                 {!isOff && <div className="stime"><span>{ampm(i.start)}</span><span>{ampm(i.end)}</span></div>}
@@ -165,7 +167,8 @@ function Next({ ctx, next }) {
       </div>
       {lead && <p className="sub">You run the {lead.toLowerCase()}</p>}
       {st.am && <p className="sub">{st.am}{st.pm && st.pm !== st.am ? ` until lunch, then ${st.pm}` : ''}</p>}
-      {(d.events || []).length > 0 && <p className="sub muted">{d.events.join(' · ')}</p>}
+      {(eventLeads(d)[ctx.me.name] || []).length > 0 && <p className="sub"><span className="evlead-tag">You lead {eventLeads(d)[ctx.me.name].join(', ')}</span></p>}
+      {(d.events || []).length > 0 && <p className="sub muted">{eventsText(d)}</p>}
       <button type="button" className="linkish small" style={{ marginTop: 10 }} onClick={() => { ctx.setCur(d.date); ctx.go('day') }}>See who's working →</button>
     </section>
   )

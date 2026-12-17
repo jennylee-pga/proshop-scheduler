@@ -358,3 +358,18 @@ label.check input { width: 22px; height: 22px; }
 .evchip button { all: unset; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; text-align: center; line-height: 20px; color: #5b6b85; }
 .evchip button:hover { background: #dbe3ef; color: #1d3461; }
 @media (prefers-color-scheme: dark) { .evchip { background: #1f2a3d; color: #dbe4f3; } .evchip button:hover { background: #2b3850; } }
+
+/* Event leads: red text on light red */
+.g td.c.evlead, .g td.c.evlead button { background: #fee2e2 !important; color: #b91c1c !important; font-weight: 700; }
+.evlead-name { color: #b91c1c; background: #fee2e2; border-radius: 4px; padding: 0 5px; font-weight: 600; font-style: normal; }
+.evlead-off { color: #b91c1c; font-size: 12px; }
+.evlead-tag { display: inline-block; margin-left: 6px; color: #b91c1c; background: #fee2e2; border-radius: 4px; padding: 0 6px; font-size: 12px; font-weight: 600; }
+.crew li.evlead .nm { color: #b91c1c; }
+.leadrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.leadrow .ev { min-width: 120px; font-weight: 600; font-size: 14px; }
+.leadrow select { flex: 1; min-width: 160px; }
+@media (prefers-color-scheme: dark) {
+  .g td.c.evlead, .g td.c.evlead button { background: #4a1d1d !important; color: #fca5a5 !important; }
+  .evlead-name, .evlead-tag { background: #4a1d1d; color: #fca5a5; }
+  .crew li.evlead .nm { color: #fca5a5; }
+}

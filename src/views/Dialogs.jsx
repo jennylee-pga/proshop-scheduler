@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import Modal from '../components/Modal.jsx'
 import { supabase, must } from '../supabase.js'
-import { DOW, DOWL, byDay, fmt, hasShifts, info, monthName, span, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
+import { DOW, DOWL, byDay, code, fmt, hasShifts, info, monthName, span, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
 import { MIN_CLOSERS, approvedOff, slotNames, clearForRegenerate, fillDraft, patternFrom, ruleBreaks, shortText } from '../lib/rules.js'
 
 export function RequestDialog({ ctx, type, date, slot, onClose }) {
@@ -118,7 +118,11 @@ export function CellDialog({ ctx, date, name, onClose }) {
 export function DayDialog({ ctx, date, onClose }) {
   const d = ctx.days.find((x) => x.date === date) || {}
   const [events, setEvents] = useState(d.events || [])
+  const [leads, setLeads] = useState(d.event_leads || {}) // { "Ladies Ball Toss": "Abbie" }
   const [draft, setDraft] = useState('')
+  // Who can lead: everyone working that day first, then the rest (marked off).
+  const onDay = ctx.gridStaff.filter((n) => working((d.shifts || {})[n]))
+  const offDay = ctx.gridStaff.filter((n) => !onDay.includes(n))
   const [banner, setBanner] = useState(d.banner || '')
   const [closed, setClosed] = useState(!!d.closed)
   const [unf, setUnf] = useState((d.unfilled || []).join(', '))
@@ -138,6 +142,12 @@ export function DayDialog({ ctx, date, onClose }) {
   return (
     <Modal title={`Edit ${fmt(date, true)}`} onClose={onClose} onSubmit={async () => {
       const list = draft.trim() && !events.includes(draft.trim()) ? [...events, draft.trim()] : events
+      const eventLeadsNow = Object.fromEntries(Object.entries(leads).filter(([e, n]) => n && list.includes(e)))
+      const hadLeads = Object.keys(d.event_leads || {}).length > 0
+      if (Object.keys(eventLeadsNow).length || hadLeads) {
+        try { await must(supabase.from('days').update({ event_leads: eventLeadsNow }).eq('date', date)) }
+        catch (e) { throw new Error(/event_leads/.test(e.message) ? 'To save event leads, run supabase/event-leads.sql in Supabase first.' : e.message) }
+      }
       await must(supabase.from('days').update({
         events: list,
         banner: banner.trim(),
@@ -162,6 +172,22 @@ export function DayDialog({ ctx, date, onClose }) {
             {events.map((e) => (
               <span key={e} className="evchip">{e}<button type="button" aria-label={`Remove ${e}`} onClick={() => setEvents((x) => x.filter((y) => y !== e))}>×</button></span>
             ))}
+          </div>
+        ) : null}
+        {events.length > 0 ? (
+          <div className="f" style={{ gap: 6 }}>
+            <span className="small" style={{ fontWeight: 600 }}>Event lead <span className="muted" style={{ fontWeight: 400 }}>(shown in red on the schedule)</span></span>
+            {events.map((e) => (
+              <div key={e} className="leadrow">
+                <span className="ev">{e}</span>
+                <select value={leads[e] || ''} onChange={(x) => setLeads((o) => ({ ...o, [e]: x.target.value }))} aria-label={`Lead for ${e}`}>
+                  <option value="">No lead</option>
+                  {onDay.length > 0 && <optgroup label="Working this day">{onDay.map((n) => <option key={n} value={n}>{n} · {code(d.shifts[n])}</option>)}</optgroup>}
+                  {offDay.length > 0 && <optgroup label="Off this day">{offDay.map((n) => <option key={n} value={n}>{n} (off)</option>)}</optgroup>}
+                </select>
+              </div>
+            ))}
+            {events.some((e) => leads[e] && !onDay.includes(leads[e])) && <span className="small" style={{ color: '#b91c1c' }}>{events.filter((e) => leads[e] && !onDay.includes(leads[e])).map((e) => leads[e]).join(', ')} {events.filter((e) => leads[e] && !onDay.includes(leads[e])).length > 1 ? 'are' : 'is'} off this day.</span>}
           </div>
         ) : <span className="muted small">No events yet.</span>}
         <div className="row-flex" style={{ gap: 8 }}>
