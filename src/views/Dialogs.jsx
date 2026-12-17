@@ -301,7 +301,7 @@ export function FillDialog({ ctx, onClose }) {
       const start = redo ? clearForRegenerate({ days, staff: staffForFill, from: T }) : days
       // Pair rules from the Preferences card: opposite shifts, and never both off.
       const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo,
-        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover })
+        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover, same: ctx.pairs.same })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
@@ -331,6 +331,9 @@ export function FillDialog({ ctx, onClose }) {
           ))}
           {include.length > 0 && ctx.pairs.opposite.filter((pr) => pr.some((n) => include.includes(n))).map(([a, b]) => (
             <span key={a + b} className="muted small">On days they both work, {a} and {b} get opposite shifts: one opens, the other closes.</span>
+          ))}
+          {include.length > 0 && (ctx.pairs.same || []).filter((pr) => pr.some((n) => include.includes(n))).map(([a, b]) => (
+            <span key={'s' + a + b} className="muted small">On days they both work, {a} and {b} get the same kind of shift.</span>
           ))}
         </div>
       )}
@@ -419,16 +422,19 @@ export function DayRequestDialog({ ctx, onClose }) {
 export function PairDialog({ ctx, onClose }) {
   const [a, setA] = useState('')
   const [b, setB] = useState('')
-  const [opp, setOpp] = useState(true)
+  const [shiftRule, setShiftRule] = useState('opposite') // 'opposite' | 'same' | ''
   const [cover, setCover] = useState(true)
   const names = ctx.gridStaff
   return (
     <Modal title="Add a pair rule" submitLabel="Add rule" onClose={onClose} onSubmit={async () => {
       if (!a || !b) throw new Error('Pick two people')
       if (a === b) throw new Error('Pick two different people')
-      if (!opp && !cover) throw new Error('Tick at least one rule')
+      if (!shiftRule && !cover) throw new Error('Pick at least one rule')
       if (!ctx.pairRules) throw new Error('Run supabase/pairs.sql (after schema.sql) once before adding pair rules')
-      const rows = [opp && 'opposite', cover && 'cover'].filter(Boolean)
+      const samePair = (r) => [r.person_a, r.person_b].sort().join() === [a, b].sort().join()
+      const clash = shiftRule && ctx.pairRules.find((r) => samePair(r) && (r.kind === 'opposite' || r.kind === 'same') && r.kind !== shiftRule)
+      if (clash) throw new Error(`${a} and ${b} already have "${clash.kind === 'same' ? 'Same shifts' : 'Opposite shifts'}". Remove it first (× on its tag).`)
+      const rows = [shiftRule, cover && 'cover'].filter(Boolean)
         .filter((k) => !ctx.pairRules.some((r) => r.kind === k && [r.person_a, r.person_b].sort().join() === [a, b].sort().join()))
         .map((k) => ({ person_a: a, person_b: b, kind: k }))
       if (rows.length) await must(supabase.from('pair_rules').insert(rows))
@@ -442,7 +448,12 @@ export function PairDialog({ ctx, onClose }) {
           <select value={b} onChange={(e) => setB(e.target.value)}><option value="">Choose…</option>{names.filter((n) => n !== a).map((n) => <option key={n}>{n}</option>)}</select>
         </label>
       </div>
-      <label className="check"><input type="checkbox" checked={opp} onChange={(e) => setOpp(e.target.checked)} /> Opposite shifts: on days both work, one opens and the other closes</label>
+      <div className="f" role="radiogroup" aria-label="Shift type on days both work">
+        <span style={{ fontWeight: 600, fontSize: 15 }}>On days they both work</span>
+        <label className="check"><input type="radio" name="pairshift" checked={shiftRule === 'opposite'} onChange={() => setShiftRule('opposite')} /> Opposite shifts: one opens, the other closes</label>
+        <label className="check"><input type="radio" name="pairshift" checked={shiftRule === 'same'} onChange={() => setShiftRule('same')} /> Same shifts: both open, both close, or both mid</label>
+        <label className="check"><input type="radio" name="pairshift" checked={shiftRule === ''} onChange={() => setShiftRule('')} /> No rule about shift type</label>
+      </div>
       <label className="check"><input type="checkbox" checked={cover} onChange={(e) => setCover(e.target.checked)} /> Never both off on the same day (except a day both always have off)</label>
     </Modal>
   )

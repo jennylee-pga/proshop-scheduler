@@ -211,7 +211,7 @@ function Preferences({ ctx }) {
     const k = [r.person_a, r.person_b].sort().join(' & ')
     ;(pairGroups[k] = pairGroups[k] || []).push(r)
   }
-  const label = { opposite: 'Opposite shifts', cover: 'Never both off' }
+  const label = { opposite: 'Opposite shifts', same: 'Same shifts', cover: 'Never both off' }
   const toggle = (e) => { const v = e.currentTarget.open; setOpen(v); try { localStorage.setItem(PREFS_KEY, v ? '1' : '0') } catch { /* private mode */ } }
   async function removeRule(r) {
     setBusy(r.id)

@@ -105,14 +105,18 @@ create index if not exists day_requests_dates_idx on public.day_requests (start_
 -- Rules between two people, set by managers in the app (Preferences card > Pair rules).
 --   opposite = on days both work, one opens and the other closes
 --   cover    = never both off on the same day (except a day both always have off)
+--   same     = on days both work, the same kind of shift (both open, both close or both mid)
 create table if not exists public.pair_rules (
   id         uuid primary key default gen_random_uuid(),
   person_a   text not null,
   person_b   text not null,
-  kind       text not null check (kind in ('opposite', 'cover')),
+  kind       text not null check (kind in ('opposite', 'same', 'cover')),
   created_at timestamptz not null default now(),
   unique (person_a, person_b, kind)
 );
+
+alter table public.pair_rules drop constraint if exists pair_rules_kind_check;
+alter table public.pair_rules add constraint pair_rules_kind_check check (kind in ('opposite', 'same', 'cover'));
 
 -- ---------- Who is signed in ----------
 

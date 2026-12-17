@@ -8,10 +8,11 @@ export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Mondayâ
 // Pair rules are set by managers in the app (pair_rules table). These are used until pairs.sql is run.
 //   cover    = never both off on the same day, except a day both always have off (e.g. Sundays)
 //   opposite = on days both work, one opens and the other closes
-export const DEFAULT_PAIRS = { cover: [['Jeremy', 'Abelino'], ['Shaw', 'Jenny']], opposite: [['Shaw', 'Jenny']] }
+//   same     = on days both work, the same kind of shift (both open, both close or both mid)
+export const DEFAULT_PAIRS = { cover: [['Jeremy', 'Abelino'], ['Shaw', 'Jenny']], opposite: [['Shaw', 'Jenny']], same: [] }
 export function pairsFrom(rows) {
   if (!rows) return DEFAULT_PAIRS
-  const out = { cover: [], opposite: [] }
+  const out = { cover: [], opposite: [], same: [] }
   for (const r of rows) if (out[r.kind]) out[r.kind].push([r.person_a, r.person_b])
   return out
 }
@@ -99,6 +100,11 @@ export function ruleIssues(d, byName, off, types, pairs = DEFAULT_PAIRS) {
     if (!byName[a]?.active || !byName[b]?.active || ka === 'off' || kb === 'off') continue
     if (!((ka === 'open' && kb === 'close') || (ka === 'close' && kb === 'open'))) out.push({ t: 'opposite', msg: `${a} and ${b} should be on opposite shifts (one opens, one closes)`, who: [a, b] })
   }
+  for (const [a, b] of pairs.same || []) {
+    const ka = kind(d.shifts[a]), kb = kind(d.shifts[b])
+    if (!byName[a]?.active || !byName[b]?.active || ka === 'off' || kb === 'off') continue
+    if (ka !== kb) out.push({ t: 'same', msg: `${a} and ${b} should be on the same kind of shift (${a} ${KIND_WORD[ka].slice(0, -1)}s, ${b} ${KIND_WORD[kb].slice(0, -1)}s)`, who: [a, b] })
+  }
   const closers = ls.filter(([, l]) => kind(l) === 'close').length
   if (closers < MIN_CLOSERS) out.push({ t: 'closers', msg: `Only ${closers} closer${closers === 1 ? '' : 's'} (need at least ${MIN_CLOSERS})` })
   const lunch = {}
@@ -174,16 +180,25 @@ export function patternFrom(days) {
 // shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
 // opposite = pairs of names who must work opposite shifts on days they both work (one opens, the other
 // closes), e.g. [['Shaw', 'Jenny']]. They also aren't given mids, since a mid is neither.
-export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover }) {
-  const partnerOf = {}
-  for (const [a, b] of opposite) { partnerOf[a] = b; partnerOf[b] = a }
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [] }) {
+  // Pair rules about the kind of shift: opposite (one opens, one closes; no mids) or same.
+  const oppOf = {}, sameOf = {}
+  const link = (map, [a, b]) => { (map[a] = map[a] || []).push(b); (map[b] = map[b] || []).push(a) }
+  for (const pr of opposite) link(oppOf, pr)
+  for (const pr of same) link(sameOf, pr)
   const OPP = { open: 'close', close: 'open' }
   const pairOk = (p, l, shifts) => {
-    const mate = partnerOf[p.name]
-    if (!mate) return true
-    if (kind(l) === 'mid') return false
-    const mk = kind(shifts[mate])
-    return mk === 'off' || OPP[mk] === kind(l)
+    const k = kind(l)
+    for (const m of oppOf[p.name] || []) {
+      if (k === 'mid') return false
+      const mk = kind(shifts[m])
+      if (mk !== 'off' && OPP[mk] !== k) return false
+    }
+    for (const m of sameOf[p.name] || []) {
+      const mk = kind(shifts[m])
+      if (mk !== 'off' && mk !== k) return false
+    }
+    return true
   }
   const people = staff.filter((p) => p.active && p.on_schedule)
   // While filling, people who prefer opens are treated as opens-only. The weekly-open step at the end
@@ -197,8 +212,9 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   const opens = labels('open'), mids = labels('mid'), closes = labels('close')
 
   const week = {}, month = {}
-  const bump = (n, wk) => { month[n] = (month[n] || 0) + 1; week[wk + n] = (week[wk + n] || 0) + 1 }
-  for (const d of days) if (!d.closed) for (const [n, l] of Object.entries(d.shifts || {})) if (working(l)) bump(n, weekKey(d.date))
+  const openWk = {} // "week|name" -> has an open that week
+  const bump = (n, wk, l) => { month[n] = (month[n] || 0) + 1; week[wk + n] = (week[wk + n] || 0) + 1; if (kind(l) === 'open') openWk[wk + n] = true }
+  for (const d of days) if (!d.closed) for (const [n, l] of Object.entries(d.shifts || {})) if (working(l)) bump(n, weekKey(d.date), l)
 
   const changed = [], short = []
   const cur = Object.fromEntries(days.map((d) => [d.date, d]))
@@ -245,7 +261,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       for (const p of due) {
         const l = all.find((x) => !taken.has(x) && pairOk(p, x, shifts) && !ruleBreaks(p, d.date, x, off, stationOf(types, d, x), types).length)
         if (!l) continue // e.g. they asked for the day off
-        shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk); filled++; touched = true
+        shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk, l); filled++; touched = true
         placed.add(`${d.date}|${p.name}`)
       }
     }
@@ -262,7 +278,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       }
       if (!pick) continue
       const [p, l] = pick
-      shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk); filled++; touched = true
+      shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk, l); filled++; touched = true
       placed.add(`${d.date}|${p.name}`)
     }
     for (const l of need.filter((x) => !taken.has(x))) {
@@ -271,7 +287,12 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
         !ruleBreaks(p, d.date, l, off, st, types).length)
       if (!cands.length) { if (pass === 2) { short.push({ date: d.date, label: l }); if (!unfilled.has(l)) { unfilled.add(l); touched = true } }; continue }
       const worked = (p) => (prev && working((prev.shifts || {})[p.name]) ? 1 : 0)
+      // Weekly-open rule, up front: opens go first to people with no open yet this week, and other
+      // shifts to people who already have one (the trade step at the end catches what's left).
+      const needs = (q) => (openWk[wk + q.name] ? 1 : 0)
+      const isOpen = kind(l) === 'open'
       cands.sort((a, b) => (week[wk + a.name] || 0) - (week[wk + b.name] || 0)
+        || (isOpen ? needs(a) - needs(b) : needs(b) - needs(a))
         || (month[a.name] || 0) - (month[b.name] || 0)
         || worked(a) - worked(b)
         || rank[a.name] - rank[b.name])
@@ -288,7 +309,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       shifts[best.name] = l
       placed.add(`${d.date}|${best.name}`)
       unfilled.delete(l)
-      bump(best.name, wk)
+      bump(best.name, wk, l)
       filled++; touched = true
     }
     const row = { ...d, shifts, unfilled: [...unfilled] }
@@ -320,19 +341,31 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
         if (done || x.date < from) continue
         const row = cur[x.date], sh = row.shifts || {}, mine = sh[p.name]
         if (!working(mine) || kind(mine) === 'open' || !placed.has(`${x.date}|${p.name}`)) continue
-        const partners = pool.filter((q) => q.name !== p.name && kind(sh[q.name]) === 'open' && placed.has(`${x.date}|${q.name}`) &&
+        // Anyone on a "same shifts" pair with p who's working that day has to move to an open too.
+        const mates = (sameOf[p.name] || []).filter((m) => working(sh[m]))
+        if (mates.some((m) => kind(sh[m]) !== kind(mine) || !placed.has(`${x.date}|${m}`))) continue
+        const group = [p.name, ...mates]
+        const partners = pool.filter((q) => !group.includes(q.name) && kind(sh[q.name]) === 'open' && placed.has(`${x.date}|${q.name}`) &&
           (opensIn(q.name, wkDays) > 1 || loose[q.name].shift_kind === 'prefer_open'))
           .sort((a, b) => (loose[a.name].shift_kind === 'prefer_open') - (loose[b.name].shift_kind === 'prefer_open') || opensIn(b.name, wkDays) - opensIn(a.name, wkDays))
-        for (const q of partners) {
-          const theirs = sh[q.name]
-          const trial = { ...sh, [p.name]: 'OFF', [q.name]: 'OFF' }
-          if (!fits(p, x.date, theirs, trial)) continue
-          if (!fits(q, x.date, mine, { ...trial, [p.name]: theirs })) continue
-          if (loose[q.name].shift_kind === 'prefer_open' && opensIn(q.name, wkDays) <= 1) continue
-          cur[x.date] = { ...row, shifts: { ...sh, [p.name]: theirs, [q.name]: mine } }
-          touchedDates.add(x.date); traded++; done = true
-          break
+        // Try sets of partners (one per group member) until every trade fits every rule.
+        const tryPick = (i, used, next) => {
+          if (i === group.length) {
+            const ok = [...group, ...used].every((n) => fits(loose[n], x.date, next[n], next))
+            return ok ? next : null
+          }
+          for (const q of partners) {
+            if (used.includes(q.name)) continue
+            if (loose[q.name].shift_kind === 'prefer_open' && opensIn(q.name, wkDays) <= 1) continue
+            const res = tryPick(i + 1, [...used, q.name], { ...next, [group[i]]: sh[q.name], [q.name]: sh[group[i]] })
+            if (res) return res
+          }
+          return null
         }
+        const next = group.length <= 3 ? tryPick(0, [], { ...sh }) : null
+        if (!next) continue
+        cur[x.date] = { ...row, shifts: next }
+        touchedDates.add(x.date); traded += group.length; done = true
       }
     }
   }
@@ -380,15 +413,18 @@ export function prefPhrases(p, allStaff, types, pairs = DEFAULT_PAIRS) {
   if (p.equal_share === false) out.push('Scheduled by hand unless switched on in Fill')
   for (const pair of pairs.cover) if (pair.includes(p.name)) out.push(`Never off the same day as ${pair.find((n) => n !== p.name)}`)
   for (const pair of pairs.opposite) if (pair.includes(p.name)) out.push(`Opposite shift to ${pair.find((n) => n !== p.name)} when both work`)
+  for (const pair of pairs.same || []) if (pair.includes(p.name)) out.push(`Same shift type as ${pair.find((n) => n !== p.name)} when both work`)
   if (SHOW_STATIONS && (p.stations || []).length) out.push(`Stations: ${p.stations.join(', ')}`)
   return out
 }
 
 // Anyone who works in a Mondayâ€“Sunday week but has no open in it (people set to closes only are skipped).
+// Only full weeks are checked: a week split across two months can get its open from the other month.
 export function openWeekIssues(days, people) {
-  const by = {}
+  const by = {}, inMonth = {}
+  for (const d of days) inMonth[weekKey(d.date)] = (inMonth[weekKey(d.date)] || 0) + 1
   for (const d of days) {
-    if (d.closed || !hasShifts(d)) continue
+    if (d.closed || !hasShifts(d) || inMonth[weekKey(d.date)] < 7) continue
     const w = (by[weekKey(d.date)] = by[weekKey(d.date)] || { last: d, work: {}, open: {} })
     w.last = d
     for (const p of people) {
