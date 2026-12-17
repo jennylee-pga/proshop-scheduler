@@ -184,7 +184,9 @@ export function patternFrom(days) {
 // shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
 // opposite = pairs of names who must work opposite shifts on days they both work (one opens, the other
 // closes), e.g. [['Shaw', 'Jenny']]. They also aren't given mids, since a mid is neither.
-export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [], busyOrder = DEFAULT_BUSY_ORDER }) {
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [], busyOrder = DEFAULT_BUSY_ORDER, context = [] }) {
+  // context = days from the neighbouring month in the same Monday–Sunday weeks (e.g. Dec 28–31 when
+  // filling January). They count toward the 5-day limit and the weekly open, but are never changed.
   const busyRank = (date) => { const i = busyOrder.indexOf(pd(date).getDay()); return i < 0 ? 7 : i }
   // Pair rules about the kind of shift: opposite (one opens, one closes; no mids) or same.
   const oppOf = {}, sameOf = {}
@@ -220,9 +222,17 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   const openWk = {} // "week|name" -> has an open that week
   const bump = (n, wk, l) => { month[n] = (month[n] || 0) + 1; week[wk + n] = (week[wk + n] || 0) + 1; if (kind(l) === 'open') openWk[wk + n] = true }
   for (const d of days) if (!d.closed) for (const [n, l] of Object.entries(d.shifts || {})) if (working(l)) bump(n, weekKey(d.date), l)
+  const ctxDays = context.filter((c) => !days.some((d) => d.date === c.date))
+  const ctxDates = new Set(ctxDays.map((c) => c.date))
+  for (const c of ctxDays) if (!c.closed) for (const [n, l] of Object.entries(c.shifts || {})) {
+    if (!working(l)) continue
+    const wk = weekKey(c.date)
+    week[wk + n] = (week[wk + n] || 0) + 1 // counts for the week only, not this month's totals
+    if (kind(l) === 'open') openWk[wk + n] = true
+  }
 
   const changed = [], short = []
-  const cur = Object.fromEntries(days.map((d) => [d.date, d]))
+  const cur = Object.fromEntries([...ctxDays, ...days].map((d) => [d.date, d]))
   const dayBefore = (date) => { const x = pd(date); x.setDate(x.getDate() - 1); return cur[iso(x)] }
   let filled = 0
 
@@ -349,7 +359,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     for (const s2 of order) {
       if (moved) break
       const A = cur[s2.date], wk = weekKey(s2.date)
-      const quieter = Object.values(cur).filter((B) => B.date >= from && !B.closed && hasShifts(B) && weekKey(B.date) === wk && busyRank(B.date) > busyRank(s2.date))
+      const quieter = Object.values(cur).filter((B) => B.date >= from && !ctxDates.has(B.date) && !B.closed && hasShifts(B) && weekKey(B.date) === wk && busyRank(B.date) > busyRank(s2.date))
         .sort((b1, b2) => busyRank(b2.date) - busyRank(b1.date))
       for (const B of quieter) {
         if (moved) break
@@ -381,7 +391,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   // prefer opens (Jeremy, Abelino) last. Only cells this run filled in are traded.
   const opensIn = (name, wkDays) => wkDays.filter((x) => kind((cur[x.date].shifts || {})[name]) === 'open').length
   const weeksMap = {}
-  for (const d of days) if (!d.closed && hasShifts(d)) (weeksMap[weekKey(d.date)] = weeksMap[weekKey(d.date)] || []).push(d)
+  for (const d of [...ctxDays, ...days]) if (!d.closed && hasShifts(d)) (weeksMap[weekKey(d.date)] = weeksMap[weekKey(d.date)] || []).push(d)
   const fits = (p, date, label, shifts) => {
     const dd = cur[date]
     if (!pairOk(p, label, shifts)) return false
@@ -389,7 +399,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   }
   let traded = 0
   for (const wkDays of Object.values(weeksMap)) {
-    if (!wkDays.some((x) => x.date >= from)) continue
+    if (!wkDays.some((x) => x.date >= from && !ctxDates.has(x.date))) continue
     const order = shuffle ? [...pool].sort((a, b) => rank[a.name] - rank[b.name]) : pool
     for (const p of order) {
       if (loose[p.name].shift_kind === 'close') continue

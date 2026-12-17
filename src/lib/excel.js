@@ -57,7 +57,8 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
     const row = ws.getRow(r)
     row.height = 20
     const base = (cell, extra = {}) => Object.assign(cell, {
-      border: { ...box, ...(dow === 0 ? { bottom: { style: 'medium', color: { argb: C.mut } } } : {}) },
+      // A thick navy line under each Sunday separates the weeks.
+      border: { ...box, ...(dow === 0 ? { bottom: { style: 'thick', color: { argb: 'FF1D3461' } } } : {}) },
       alignment: { horizontal: 'center', vertical: 'middle' }, font: { size: 11, color: { argb: C.ink } },
       ...(weekend ? { fill: fill(C.weekend) } : {}), ...extra,
     })

@@ -98,6 +98,7 @@ function Schedule({ email, onSignIn }) {
     types: data.types,
     month: data.month,
     days,
+    edgeDays: data.edgeDays || [], // neighbouring month's days in this month's first/last week (read only)
     reqs: data.reqs,
     dayReqs: data.dayReqs,
     pairRules: data.pairRules, // raw rows, or null before pairs.sql is run

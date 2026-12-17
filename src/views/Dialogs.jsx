@@ -301,7 +301,7 @@ export function FillDialog({ ctx, onClose }) {
       const start = redo ? clearForRegenerate({ days, staff: staffForFill, from: T }) : days
       // Pair rules from the Preferences card: opposite shifts, and never both off.
       const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo,
-        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover, same: ctx.pairs.same, busyOrder: ctx.busyOrder })
+        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover, same: ctx.pairs.same, busyOrder: ctx.busyOrder, context: ctx.edgeDays })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed

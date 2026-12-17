@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase, must } from '../supabase.js'
-import { todayIso } from './schedule.js'
+import { iso, pd, todayIso } from './schedule.js'
 
 // Columns the public may read. Emails are only visible to signed-in managers.
 const PUBLIC_STAFF = 'id,name,role,on_schedule,active,sort'
@@ -14,6 +14,9 @@ export function useSchedule(email) {
   const [days, setDays] = useState(null)
   const [reqs, setReqs] = useState([])
   const [dayReqs, setDayReqs] = useState([])
+  // Days from the next or previous month that share a Monday–Sunday week with this month's first or
+  // last days (e.g. Dec 28–31 for January), so weekly rules can count them. Read only.
+  const [edgeDays, setEdgeDays] = useState([])
   const [pairRules, setPairRules] = useState(null) // null = not loaded (or table missing): use the built-in pairs
   const [settings, setSettings] = useState(null)   // { key: value } from the settings table, managers only
   const monthRef = useRef(null)
@@ -42,6 +45,15 @@ export function useSchedule(email) {
     try {
       const rows = await must(supabase.from('days').select('*').eq('month', m).order('date'))
       if (monthRef.current === m) setDays(rows)
+      if (rows.length) {
+        const monday = (s) => { const x = pd(s); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x }
+        const from = iso(monday(rows[0].date))
+        const toD = monday(rows[rows.length - 1].date); toD.setDate(toD.getDate() + 6)
+        try {
+          const edge = await must(supabase.from('days').select('*').gte('date', from).lte('date', iso(toD)).neq('month', m))
+          if (monthRef.current === m) setEdgeDays(edge)
+        } catch { if (monthRef.current === m) setEdgeDays([]) }
+      } else setEdgeDays([])
     } catch (e) {
       setBase((b) => ({ ...b, error: e.message }))
     }
@@ -81,5 +93,5 @@ export function useSchedule(email) {
 
   const reload = useCallback(() => { loadBase(); loadDays(monthRef.current); loadReqs() }, [loadBase, loadDays, loadReqs])
 
-  return { ...base, month, setMonth, days, reqs, dayReqs, pairRules, settings, reload }
+  return { ...base, month, setMonth, days, edgeDays, reqs, dayReqs, pairRules, settings, reload }
 }

@@ -257,6 +257,10 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g td.rule { box-shadow: inset 0 0 0 2px var(--amber); }
 .g td.mc.rule { box-shadow: inset 0 0 0 2px var(--amber); }
 .g th .rtag { display: block; font-size: 11px; font-weight: 500; color: var(--mut); }
+/* Month grid: a labelled gap between weeks */
+.g tr.wkgap td { height: 26px; padding: 0; background: var(--band); border-top: 3px solid var(--navy); border-bottom: 1px solid var(--line); text-align: left; }
+.g tr.wkgap td span { position: sticky; left: 10px; display: inline-block; padding: 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .05em; color: var(--accent-ink); }
+.g tr.wkgap:first-child td { border-top: 0; }
 .g tr.cnt th.d, .g tr.cnt td { background: var(--soft); font-size: 13px; font-weight: 600; height: 30px; border-bottom: 2px solid var(--line); }
 .g tr.cnt td.lo, .g tr.cnt td.hi { background: var(--amberbg); color: var(--amber); }
 .g tr.cnt td.na { color: var(--mut); font-weight: 400; }

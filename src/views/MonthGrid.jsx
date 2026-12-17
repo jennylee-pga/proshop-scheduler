@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { MAX_DAYS_PER_WEEK, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
+import { MAX_DAYS_PER_WEEK, weekKey, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -15,12 +15,19 @@ export default function MonthGrid({ ctx }) {
   if (!days.length) return <><p className="muted">No days in this month yet.</p>{isManager && <ManagerTools ctx={ctx} />}</>
 
   const byName = Object.fromEntries(ctx.allStaff.map((s) => [s.name, s]))
+  const inMonth = (list) => list.flatMap((x) => {
+    if (days.some((d) => d.date === x.d.date)) return [x]
+    const wk = weekKey(x.d.date), mine = days.filter((d) => weekKey(d.date) === wk)
+    return mine.length ? [{ ...x, d: mine[mine.length - 1] }] : []
+  })
   const off = approvedOff(ctx.reqs, ctx.dayReqs)
   // Rules and fairness are for whoever builds the schedule, so only managers see them.
   const all = [
     ...days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types, ctx.pairs) : [])].map((i) => ({ d, i }))),
-    ...(isManager ? weekLimitIssues(days, gridStaff) : []),
-    ...(isManager ? openWeekIssues(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : []),
+    // Weekly checks also count the neighbouring month's days in this month's first and last weeks
+    // (e.g. Dec 28–31 for January); a problem in such a week is listed on this month's last day of it.
+    ...(isManager ? inMonth(weekLimitIssues([...ctx.edgeDays, ...days], gridStaff)) : []),
+    ...(isManager ? inMonth(openWeekIssues([...ctx.edgeDays, ...days], gridStaff.map((n) => byName[n]).filter(Boolean))) : []),
     ...(isManager ? noMidIssues(days) : []),
   ].sort((a, b) => a.d.date.localeCompare(b.d.date))
   const fair = isManager ? fairness(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : null
@@ -97,13 +104,19 @@ export default function MonthGrid({ ctx }) {
             </tr>
           </thead>
           <tbody>
-            {days.map((d) => {
+            {days.map((d, di) => {
               const dd = pd(d.date), we = dd.getDay() === 0 || dd.getDay() === 6
+              const newWeek = di === 0 || weekKey(d.date) !== weekKey(days[di - 1].date)
               const flagged = new Set(isManager ? issues(d).filter((i) => i.t !== 'open').flatMap((i) => i.who || []) : [])
               const wk = weekEnd[d.date]
               return (
                 <Fragment key={d.date}>
-                <tr className={`${we ? 'we' : ''}${d.date === T ? ' tdy' : ''}`}>
+                {newWeek && (
+                  <tr className="wkgap">
+                    <td colSpan={cols.length + 2}><span>{weekBand(d.date)}</span></td>
+                  </tr>
+                )}
+                <tr className={`${we ? 'we' : ''}${d.date === T ? ' tdy' : ''}${newWeek ? ' wkfirst' : ''}`}>
                   <th className="d"><button type="button" className="linkish" onClick={() => goDay(d.date)}>{DOW[dd.getDay()]} {dd.getDate()}</button></th>
                   {d.closed || !hasShifts(d)
                     ? <td className="span" colSpan={cols.length}>{d.banner || 'Closed'}</td>
@@ -148,6 +161,14 @@ function ExcelButton({ ctx }) {
       {busy ? 'Preparing…' : `Excel file${ctx.published ? '' : ' · publish first'}`}
     </button>
   )
+}
+
+// "28 DEC – 3 JAN" for the Monday–Sunday week a date is in.
+function weekBand(date) {
+  const a = pd(weekKey(date)), b = pd(weekKey(date))
+  b.setDate(b.getDate() + 6)
+  const f = (x) => `${x.getDate()} ${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][x.getMonth()]}`
+  return `${f(a)} – ${f(b)}`
 }
 
 // Shifts each person works in a week or the month. Out-of-range counts are highlighted.
