@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { MAX_DAYS_PER_WEEK, isRequested, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
+import { MAX_DAYS_PER_WEEK, isRequested, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -53,6 +53,7 @@ export default function MonthGrid({ ctx }) {
         </details>
       </div>
       {isManager && <PublishBar ctx={ctx} />}
+      {isManager && <Preferences ctx={ctx} />}
       {/* The fix list and red outlines are for managers only. */}
       {!isManager ? null : all.length ? (
         <div className="warn">
@@ -185,6 +186,38 @@ function PublishBar({ ctx }) {
           : <button className="btn sm pri" type="button" disabled={busy} onClick={() => setPublished(true)}>Publish</button>}
       </div>
     </div>
+  )
+}
+
+// Everyone's standing preferences and upcoming requests in one place, so they're easy to check
+// while building a month. Tap a name to change their preferences.
+function Preferences({ ctx }) {
+  const T = todayIso()
+  const what = { off: 'Off', open: 'Opens only', close: 'Closes only' }
+  const when = (r) => (r.start_date === r.end_date ? fmt(r.start_date) : `${fmt(r.start_date)} – ${fmt(r.end_date)}`)
+  const rows = ctx.allStaff.filter((s) => s.active && s.on_schedule).map((p) => ({
+    p,
+    prefs: prefPhrases(p, ctx.allStaff, ctx.types),
+    reqs: (ctx.dayReqs || []).filter((r) => r.staff_name === p.name && r.end_date >= T),
+  })).filter((x) => x.prefs.length || x.reqs.length)
+  return (
+    <details className="card prefs" open>
+      <summary><h3 style={{ display: 'inline', margin: 0 }}>Preferences</h3> <span className="muted small">· {rows.length} {rows.length === 1 ? 'person' : 'people'} with rules or requests</span></summary>
+      {rows.length ? (
+        <ul className="preflist">
+          {rows.map(({ p, prefs, reqs }) => (
+            <li key={p.id || p.name}>
+              <button type="button" className="linkish pname" onClick={() => ctx.openStaff(p)}>{p.name}</button>
+              <div className="ptags">
+                {prefs.map((t) => <span key={t} className="ptag">{t}</span>)}
+                {reqs.map((r) => <span key={r.id} className="ptag asked">Asked: {what[r.kind]} {when(r)}</span>)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="muted">No preferences set yet. Tap a name under Staff to add some.</p>}
+      <p className="muted small" style={{ margin: '8px 0 0' }}>Tap a name to change their preferences. Add one-time requests on the Requests tab.</p>
+    </details>
   )
 }
 

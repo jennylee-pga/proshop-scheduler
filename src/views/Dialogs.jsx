@@ -156,6 +156,14 @@ export function StaffDialog({ ctx, person, onClose }) {
   const toggleStation = (s) => setOkStations((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]))
   const toggleDay = (d) => setDaysOff((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
   const [workDays, setWorkDays] = useState(person?.work_days || [])
+  // Shifts they can't work on a given weekday, e.g. { "1": ["close"] } = no closes on Mondays.
+  const [noShifts, setNoShifts] = useState(person?.no_shifts || {})
+  const toggleNo = (d, k) => setNoShifts((x) => {
+    const cur = x[d] || [], next = cur.includes(k) ? cur.filter((y) => y !== k) : [...cur, k]
+    const out = { ...x }
+    if (next.length) out[d] = next; else delete out[d]
+    return out
+  })
   const toggleWork = (d) => setWorkDays((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
   const self = person && person.id === ctx.me.id
 
@@ -164,7 +172,7 @@ export function StaffDialog({ ctx, person, onClose }) {
       const mail = email.trim().toLowerCase()
       if (role === 'manager' && !mail) throw new Error('Managers need a sign-in email')
       const row = { email: role === 'manager' ? mail : null, role, on_schedule: onSchedule, active,
-        days_off: daysOff, work_days: workDays, shift_kind: shiftKind, equal_share: equalShare, stations: okStations, can_lead: canLead }
+        days_off: daysOff, work_days: workDays, no_shifts: noShifts, shift_kind: shiftKind, equal_share: equalShare, stations: okStations, can_lead: canLead }
       if (isNew) {
         if (!name.trim()) throw new Error('Enter a name')
         const maxSort = Math.max(0, ...ctx.staff.map((s) => s.sort || 0))
@@ -213,6 +221,23 @@ export function StaffDialog({ ctx, person, onClose }) {
             <option value="close">Closes only</option>
           </select>
         </label>
+        <div className="f" role="group" aria-label="Shifts they can't work on certain days">
+          <span style={{ fontWeight: 600, fontSize: 15 }}>Can't work on certain days <span className="muted small">(e.g. no closes on Mondays)</span></span>
+          <table className="noshift">
+            <thead><tr><th /><th>No opens</th><th>No mids</th><th>No closes</th></tr></thead>
+            <tbody>
+              {DOW.map((d, i) => (
+                <tr key={d} className={daysOff.includes(i) ? 'dim' : ''}>
+                  <th>{d}</th>
+                  {['open', 'mid', 'close'].map((k) => (
+                    <td key={k}><input type="checkbox" aria-label={`No ${k}s on ${DOWL[i]}`} disabled={daysOff.includes(i)}
+                      checked={(noShifts[i] || []).includes(k)} onChange={() => toggleNo(i, k)} /></td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <label className="check"><input type="checkbox" checked={canLead} onChange={(e) => setCanLead(e.target.checked)} /> Can run the opening or closing procedure (Open 1 / Close 10)</label>
         {allStations.length > 0 && (
           <div className="f" role="group" aria-label="Stations they can work">

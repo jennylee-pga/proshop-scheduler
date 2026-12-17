@@ -1,7 +1,8 @@
 // Scheduling rules, fairness counts and the "Fill draft" helper. No network calls here.
-import { DOW, DOWL, SHOW_STATIONS, fmt, hasShifts, info, iso, kind, leadOf, pd, slotNum, stationOf, working } from './schedule.js'
+import { DOW, DOWL, SHOW_STATIONS, code, fmt, hasShifts, info, iso, kind, leadOf, pd, slotNum, stationOf, working } from './schedule.js'
 
 export const MIN_CLOSERS = 4
+const KIND_WORD = { open: 'opens', mid: 'mids', close: 'closes' }
 export const MAX_AT_LUNCH = 2
 export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
 // Pairs whose days off must not overlap: one of the two works every day, except a day both have off
@@ -16,6 +17,7 @@ export function ruleTag(p) {
   if (p.shift_kind === 'open') t.push('Opens')
   if (p.shift_kind === 'close') t.push('Closes')
   if (p.can_lead === false) t.push('No O1/C10')
+  for (const [d, ks] of Object.entries(p.no_shifts || {})) if (ks.length) t.push(`No ${ks.map((k) => KIND_WORD[k]).join('/')} ${DOW[d]}`)
   if (SHOW_STATIONS && (p.stations || []).length) t.push(p.stations.join('/'))
   if ((p.days_off || []).length) t.push([...p.days_off].sort().map((d) => DOW[d]).join('/') + ' off')
   if ((p.work_days || []).length) t.push([...p.work_days].sort().map((d) => DOW[d]).join('/') + ' on')
@@ -50,13 +52,15 @@ export function ruleBreaks(p, date, label, off, st, types) {
   if ((p.days_off || []).includes(dow)) out.push(`${p.name} has ${DOWL[dow]}s off`)
   if (p.shift_kind === 'open' && kind(label) !== 'open') out.push(`${p.name} works opens only`)
   if (p.shift_kind === 'close' && kind(label) !== 'close') out.push(`${p.name} works closes only`)
+  const noToday = (p.no_shifts || {})[dow] || []
+  if (noToday.includes(kind(label))) out.push(`${p.name} can't work ${KIND_WORD[kind(label)]} on ${DOWL[dow]}s`)
   if (off?.has(`${date}|${p.name}`)) out.push(`${p.name} asked for this day off`)
   const want = off?.want?.get(`${date}|${p.name}`)
   if (want && working(label) && kind(label) !== want) out.push(`${p.name} asked for ${want === 'open' ? 'an open' : 'a close'} this day`)
   const lead = leadOf(types, label)
   if (lead && p.can_lead === false) out.push(`${p.name} doesn't run the ${lead.toLowerCase()} (${label})`)
   const ok = p.stations || []
-  if (ok.length && st && [st.am, st.pm].some((s) => s && !ok.includes(s))) out.push(`${p.name} only works ${ok.join(' or ')}`)
+  if (SHOW_STATIONS && ok.length && st && [st.am, st.pm].some((s) => s && !ok.includes(s))) out.push(`${p.name} only works ${ok.join(' or ')}`)
   return out
 }
 
@@ -294,6 +298,30 @@ export function isRequested(off, date, name, label) {
   const want = off.want?.get(k)
   if (want && working(label) && kind(label) === want) return true
   return working(label) && !!off.granted?.has(k)
+}
+
+// Everyone's standing preferences in plain words, for the managers' Preferences card.
+export function prefPhrases(p, allStaff, types) {
+  const days = (xs) => [...xs].sort().map((d) => DOW[d]).join(', ')
+  const out = []
+  if ((p.days_off || []).length) out.push(`Off ${days(p.days_off)}`)
+  if ((p.work_days || []).length) out.push(`Always works ${days(p.work_days)}`)
+  if (p.shift_kind === 'open') out.push('Opens only')
+  if (p.shift_kind === 'close') out.push('Closes only')
+  for (const [d, ks] of Object.entries(p.no_shifts || {}).sort()) if (ks.length) out.push(`No ${ks.map((k) => KIND_WORD[k]).join(' or ')} on ${DOWL[d]}s`)
+  if (p.can_lead === false) {
+    const leads = (types || []).filter((t) => t.lead).map((t) => code(t.label))
+    out.push(`Never ${leads.length ? leads.join(' or ') : 'a lead shift'}`)
+  }
+  if (p.equal_share === false) out.push('Scheduled by hand unless switched on in Fill')
+  for (const pair of COVER_PAIRS) if (pair.includes(p.name)) {
+    const mate = pair.find((n) => n !== p.name)
+    if (allStaff.some((s) => s.name === mate && s.active)) out.push(`Days off never overlap with ${mate}`)
+  }
+  const hand = allStaff.filter((s) => s.active && s.on_schedule && s.equal_share === false).map((s) => s.name)
+  if (hand.length === 2 && hand.includes(p.name)) out.push(`Opposite shift to ${hand.find((n) => n !== p.name)} when both work`)
+  if (SHOW_STATIONS && (p.stations || []).length) out.push(`Stations: ${p.stations.join(', ')}`)
+  return out
 }
 
 export const shortText = (short) => short.map((s) => `${fmt(s.date)} ${s.label}`).join(', ')

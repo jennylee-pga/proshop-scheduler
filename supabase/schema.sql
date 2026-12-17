@@ -44,6 +44,7 @@ alter table public.staff add column if not exists stations text[] not null defau
 alter table public.shift_types add column if not exists lead text not null default '';        -- e.g. 'Opening procedure' for Open 1
 alter table public.staff add column if not exists can_lead boolean not null default true;      -- false = never on a lead shift (Open 1, Close 10)
 alter table public.staff add column if not exists work_days int[] not null default '{}';        -- weekdays they always work unless they asked off; 0 = Sunday
+alter table public.staff add column if not exists no_shifts jsonb not null default '{}'::jsonb;  -- shifts they can't work on a weekday: {"1": ["close"]} = no closes on Mondays
 
 create table if not exists public.days (
   date       date primary key,
