@@ -373,3 +373,12 @@ label.check input { width: 22px; height: 22px; }
   .evlead-name, .evlead-tag { background: #4a1d1d; color: #fca5a5; }
   .crew li.evlead .nm { color: #fca5a5; }
 }
+
+/* Month tab: use the whole window width and tighten the grid so all columns fit on a laptop screen */
+main.wide { max-width: none; padding-left: 20px; padding-right: 20px; }
+.g thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
+.g th .rtag { font-size: 10px; line-height: 1.25; max-width: 96px; margin: 2px auto 0; white-space: normal; }
+.g td.c { min-width: 44px; }
+.g td.c button { font-size: 15px; }
+.g td.evs { white-space: normal; min-width: 150px; max-width: 240px; line-height: 1.3; }
+.g th.d { padding: 4px 8px; }

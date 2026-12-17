@@ -177,7 +177,8 @@ function Schedule({ email, onSignIn }) {
           ))}
         </nav>
       </header>
-      <main>
+      {/* The Month grid uses the full width of the window so every column fits without scrolling sideways. */}
+      <main className={view === 'month' ? 'wide' : undefined}>
         {data.days === null ? <p className="muted">Loading {monthName(data.month)}…</p> : <View ctx={ctx} />}
       </main>
       {dialog?.kind === 'request' && <RequestDialog ctx={ctx} {...dialog} onClose={close} />}
