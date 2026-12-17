@@ -30,7 +30,14 @@ export default function MonthGrid({ ctx }) {
     ...(isManager ? inMonth(openWeekIssues([...ctx.edgeDays, ...days], gridStaff.map((n) => byName[n]).filter(Boolean))) : []),
     ...(isManager ? noMidIssues(days) : []),
   ].sort((a, b) => a.d.date.localeCompare(b.d.date))
-  const fair = isManager ? fairness(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : null
+  // The other month's days in this month's first and last week (e.g. Dec 28–31 on January), shown in
+  // gray and read only, so split weeks can be seen whole.
+  const prevEdge = ctx.edgeDays.filter((e) => e.date < days[0].date).sort((a, b) => a.date.localeCompare(b.date))
+  const nextEdge = ctx.edgeDays.filter((e) => e.date > days[days.length - 1].date).sort((a, b) => a.date.localeCompare(b.date))
+  const rows = [...prevEdge.map((e) => ({ ...e, edge: true })), ...days, ...nextEdge.map((e) => ({ ...e, edge: true }))]
+  const people = gridStaff.map((n) => byName[n]).filter(Boolean)
+  // Week counts include the gray days (a week is a week); the month total counts this month only.
+  const fair = isManager ? { ...fairness(rows, people), month: fairness(days, people).month } : null
   const unevenWeeks = fair ? fair.weeks.filter((w) => fair.uneven(w).length) : []
   const unevenMonth = fair ? fair.uneven(fair.month) : []
   const weekEnd = fair ? Object.fromEntries(fair.weeks.map((w) => [w.last, w])) : {}
@@ -88,6 +95,7 @@ export default function MonthGrid({ ctx }) {
         {isManager && <><span className="dup-key">red box</span> = conflict</>}
         {isManager && <><span className="rule-key">amber box</span> = breaks someone's rule <span className="askoff-key">striped</span> = asked for the day off</>}
         <span><span className="reqd-key">black box</span> = from a request</span>
+        {(prevEdge.length > 0 || nextEdge.length > 0) && <span><span className="edge-key">gray</span> = other month (read only)</span>}
       </div>
       {types.some((t) => t.lead) && <p className="muted small" style={{ margin: '0 0 8px' }}>{types.filter((t) => t.lead).map((t) => `${code(t.label)} runs the ${t.lead.toLowerCase()}`).join(' · ')}</p>}
 
@@ -104,10 +112,10 @@ export default function MonthGrid({ ctx }) {
             </tr>
           </thead>
           <tbody>
-            {days.map((d, di) => {
+            {rows.map((d, di) => {
               const dd = pd(d.date), we = dd.getDay() === 0 || dd.getDay() === 6
-              const newWeek = di === 0 || weekKey(d.date) !== weekKey(days[di - 1].date)
-              const flagged = new Set(isManager ? issues(d).filter((i) => i.t !== 'open').flatMap((i) => i.who || []) : [])
+              const newWeek = di === 0 || weekKey(d.date) !== weekKey(rows[di - 1].date)
+              const flagged = new Set(isManager && !d.edge ? issues(d).filter((i) => i.t !== 'open').flatMap((i) => i.who || []) : [])
               const wk = weekEnd[d.date]
               return (
                 <Fragment key={d.date}>
@@ -116,6 +124,15 @@ export default function MonthGrid({ ctx }) {
                     <td colSpan={cols.length + 2}><span>{weekBand(d.date)}</span></td>
                   </tr>
                 )}
+                {d.edge ? (
+                  <tr className="edge" title={`${monthName(d.month)} schedule (read only here)`}>
+                    <th className="d">{DOW[dd.getDay()]} {short3(dd)} {dd.getDate()}</th>
+                    {d.closed || !hasShifts(d)
+                      ? <td className="span" colSpan={cols.length}>{d.banner || 'Closed'}</td>
+                      : cols.map((n) => { const l = (d.shifts || {})[n] || 'OFF'; return <td key={n} className={`c k-${kind(l)}`}><span>{code(l)}</span></td> })}
+                    <td className="evs">{(d.events || []).join(', ')}</td>
+                  </tr>
+                ) : (
                 <tr className={`${we ? 'we' : ''}${d.date === T ? ' tdy' : ''}${newWeek ? ' wkfirst' : ''}`}>
                   <th className="d"><button type="button" className="linkish" onClick={() => goDay(d.date)}>{DOW[dd.getDay()]} {dd.getDate()}</button></th>
                   {d.closed || !hasShifts(d)
@@ -134,6 +151,7 @@ export default function MonthGrid({ ctx }) {
                     })}
                   <td className="evs">{(d.events || []).join(', ')}</td>
                 </tr>
+                )}
                 {wk && <CountRow label="Week" t={wk} fair={fair} gridStaff={gridStaff} />}
                 </Fragment>
               )
@@ -152,7 +170,7 @@ function ExcelButton({ ctx }) {
   const [busy, setBusy] = useState(false)
   async function go() {
     setBusy(true)
-    try { await downloadExcel({ month: ctx.month, days: ctx.days, gridStaff: ctx.gridStaff, types: ctx.types, off: approvedOff(ctx.reqs, ctx.dayReqs) }) }
+    try { await downloadExcel({ month: ctx.month, days: ctx.days, edgeDays: ctx.edgeDays, gridStaff: ctx.gridStaff, types: ctx.types, off: approvedOff(ctx.reqs, ctx.dayReqs) }) }
     catch (e) { ctx.toast(`Couldn't make the file: ${e.message}`) }
     finally { setBusy(false) }
   }
@@ -162,6 +180,8 @@ function ExcelButton({ ctx }) {
     </button>
   )
 }
+
+const short3 = (x) => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getMonth()]
 
 // "28 DEC – 3 JAN" for the Monday–Sunday week a date is in.
 function weekBand(date) {

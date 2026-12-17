@@ -259,6 +259,15 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g td.rule { box-shadow: inset 0 0 0 2px var(--amber); }
 .g td.mc.rule { box-shadow: inset 0 0 0 2px var(--amber); }
 .g th .rtag { display: block; font-size: 11px; font-weight: 500; color: var(--mut); }
+/* Month grid: the other month's days in a split week, gray and read only */
+.g tr.edge th.d, .g tr.edge td { background: #e9ebee !important; color: #6b7280; font-style: italic; }
+.g tr.edge td.c span { display: block; height: 40px; line-height: 40px; font-weight: 500; font-size: 15px; }
+.edge-key { background: #e9ebee; color: #6b7280; padding: 0 8px; border-radius: 4px; font-style: italic; }
+@media (prefers-color-scheme: dark) {
+  .g tr.edge th.d, .g tr.edge td { background: #1b2230 !important; color: #8b95a7; }
+  .edge-key { background: #1b2230; color: #8b95a7; }
+}
+
 /* Month grid: a labelled gap between weeks */
 .g tr.wkgap td { height: 26px; padding: 0; background: var(--band); border-top: 3px solid var(--navy); border-bottom: 1px solid var(--line); text-align: left; }
 .g tr.wkgap td span { position: sticky; left: 10px; display: inline-block; padding: 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .05em; color: var(--accent-ink); }

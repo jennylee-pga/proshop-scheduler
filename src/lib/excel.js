@@ -15,7 +15,12 @@ const thin = { style: 'thin', color: { argb: C.line } }
 const box = { top: thin, left: thin, bottom: thin, right: thin }
 
 // off = approvedOff(reqs, dayReqs) from rules.js: cells that came from a request get a black border.
-export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
+// edgeDays = the other month's days in this month's first/last week; shown in gray (read only in the app).
+export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off, edgeDays = [] }) {
+  const prevEdge = edgeDays.filter((e) => e.date < days[0]?.date).map((e) => ({ ...e, edge: true }))
+  const nextEdge = edgeDays.filter((e) => e.date > days[days.length - 1]?.date).map((e) => ({ ...e, edge: true }))
+  const rowsAll = [...prevEdge, ...days, ...nextEdge].sort((a, b) => a.date.localeCompare(b.date))
+  const GRAY = 'FFE9EBEE', GRAY_INK = 'FF6B7280'
   const asked = [] // [row, col] of cells from a request
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Pro Shop Schedule'
@@ -53,10 +58,10 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
   head.height = 22
 
   let r = 4
-  days.forEach((d, di) => {
+  rowsAll.forEach((d, di) => {
     // A shaded band row before each week, labelled with its dates (e.g. "28 DEC – 3 JAN"). Shading
     // shows in every spreadsheet app, including Numbers, which doesn't always show thick borders.
-    if (di === 0 || weekKey(d.date) !== weekKey(days[di - 1].date)) {
+    if (di === 0 || weekKey(d.date) !== weekKey(rowsAll[di - 1].date)) {
       const a = pd(weekKey(d.date)), b = pd(weekKey(d.date)); b.setDate(b.getDate() + 6)
       const f = (x) => `${x.getDate()} ${MON[x.getMonth()].slice(0, 3).toUpperCase()}`
       ws.mergeCells(r, 1, r, nCols)
@@ -74,6 +79,8 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
       border: box,
       alignment: { horizontal: 'center', vertical: 'middle' }, font: { size: 11, color: { argb: C.ink } },
       ...(weekend ? { fill: fill(C.weekend) } : {}), ...extra,
+      // The other month's days: gray with gray italic text, whatever the shift.
+      ...(d.edge ? { fill: fill(GRAY), font: { italic: true, size: 10, color: { argb: GRAY_INK } } } : {}),
     })
     base(row.getCell(1), { value: `${MON[dd.getMonth()].slice(0, 3)} ${dd.getDate()}`, font: { bold: true, size: 11, color: { argb: C.ink } } })
     base(row.getCell(2), { value: DOW[dow] })
@@ -84,7 +91,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
     } else {
       gridStaff.forEach((n, i) => {
         const l = (d.shifts || {})[n] || 'OFF', k = kind(l)
-        if (off && isRequested(off, d.date, n, l)) asked.push([r, i + 3])
+        if (off && !d.edge && isRequested(off, d.date, n, l)) asked.push([r, i + 3])
         base(row.getCell(i + 3), working(l)
           ? { value: l, fill: fill(kfill[k]), font: { bold: true, size: 11, color: { argb: kink[k] } } }
           : { value: 'OFF', font: { size: 10, color: { argb: 'FFA6ADA9' } } })
@@ -126,6 +133,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
   })
   // Explain the black boxes in the header line, so the sheet still prints on one page.
   if (asked.length) ws.getCell(2, 1).value = `${ws.getCell(2, 1).value}   ·   Black box = from a request`
+  if (prevEdge.length || nextEdge.length) ws.getCell(2, 1).value = `${ws.getCell(2, 1).value}   ·   Gray = other month`
   stationsSheet(wb, { month, days, types })
   return wb
 }
