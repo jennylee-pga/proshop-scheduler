@@ -171,7 +171,7 @@ function ExcelButton({ ctx }) {
   async function go() {
     setBusy(true)
     try { await downloadExcel({ month: ctx.month, days: ctx.days, edgeDays: ctx.edgeDays, gridStaff: ctx.gridStaff, types: ctx.types, off: approvedOff(ctx.reqs, ctx.dayReqs) }) }
-    catch (e) { ctx.toast(`Couldn't make the file: ${e.message}`) }
+    catch (e) { ctx.toast(/^The app was just updated/.test(e.message) ? e.message : `Couldn't make the file: ${e.message}`) }
     finally { setBusy(false) }
   }
   return (

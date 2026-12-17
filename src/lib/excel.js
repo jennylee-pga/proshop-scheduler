@@ -201,8 +201,29 @@ function stationsSheet(wb, { month, days, types }) {
   }
 }
 
+// Reload the page once when a newer version of the app has replaced the files this page was opened with.
+// Returns false if it already reloaded in the last minute (so a real network problem doesn't loop).
+let reloading = false
+export function reloadForUpdate() {
+  if (reloading) return true
+  try {
+    const last = +sessionStorage.getItem('proshop-reloaded') || 0
+    if (Date.now() - last < 60000) return false
+    sessionStorage.setItem('proshop-reloaded', String(Date.now()))
+  } catch { /* storage blocked: reload anyway */ }
+  reloading = true
+  setTimeout(() => window.location.reload(), 1500)
+  return true
+}
+
 export async function downloadExcel(data) {
-  const { default: ExcelJS } = await import('exceljs') // loaded only when someone downloads
+  // Loaded only when someone downloads. If the app was updated since this page opened, the old file
+  // is gone: reload once to get the new version (the person just taps Download again).
+  let ExcelJS
+  try { ({ default: ExcelJS } = await import('exceljs')) } catch (e) {
+    if (reloadForUpdate()) throw new Error('The app was just updated. Reloading the page; then tap Download again.')
+    throw new Error(`Couldn't load the Excel tool. Check the connection and try again. (${e.message})`)
+  }
   const buf = await buildWorkbook(ExcelJS, data).xlsx.writeBuffer()
   const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
   const a = document.createElement('a')

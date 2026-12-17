@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { fmt, todayIso, working } from '../lib/schedule.js'
+import { weeklyItems } from '../lib/rules.js'
 
 export default function Requests({ ctx }) {
   const { reqs, isManager, me } = ctx
@@ -21,6 +22,7 @@ export default function Requests({ ctx }) {
         {pend.length ? pend.map((r) => <Row key={r.id} r={r} ctx={ctx} waiting />) : <p className="muted">Nothing waiting.</p>}
       </div>
       {isManager && <ScheduleRequests ctx={ctx} />}
+      {isManager && <WeeklyRequests ctx={ctx} />}
       {done.length > 0 && (
         <div className="card" style={{ marginTop: 14 }}>
           <h3>Recent decisions</h3>
@@ -97,6 +99,35 @@ function ScheduleRequests({ ctx }) {
           <button className="btn sm ghost" type="button" disabled={busy === r.id} onClick={() => remove(r)}>Remove</button>
         </div>
       )) : <p className="muted">No requests yet.</p>}
+    </div>
+  )
+}
+
+// Standing requests that repeat every week (days off, opens/closes on certain weekdays, always works).
+// They live on each person's scheduling rules; this lists them in one place so they're easy to remove.
+function WeeklyRequests({ ctx }) {
+  const [busy, setBusy] = useState('')
+  const people = ctx.allStaff.filter((p) => p.active && p.on_schedule)
+  const rows = people.flatMap((p) => weeklyItems(p).map((it) => ({ ...it, p })))
+  async function remove(it) {
+    const id = it.p.name + it.key
+    setBusy(id)
+    try { await must(supabase.from('staff').update(it.patch).eq('id', it.p.id)); ctx.toast(`Removed: ${it.p.name}, ${it.text.toLowerCase()}`); ctx.reload() }
+    catch (e) { ctx.toast(e.message) } finally { setBusy('') }
+  }
+  return (
+    <div className="card" style={{ marginTop: 14 }}>
+      <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+        <h3 style={{ margin: 0 }}>Every week ({rows.length})</h3>
+        <button className="btn sm" type="button" onClick={ctx.openDayReq}>Add weekly request</button>
+      </div>
+      <p className="muted small">Requests that repeat every week with no end date. In the Add request form, choose <b>Every week</b>. Fill draft follows them every month.</p>
+      {rows.length ? rows.map((it) => (
+        <div className="req" key={it.p.name + it.key}>
+          <div><b>{it.p.name}</b> · {it.text}</div>
+          <button className="btn sm ghost" type="button" disabled={busy === it.p.name + it.key} onClick={() => remove(it)}>Remove</button>
+        </div>
+      )) : <p className="muted">No weekly requests yet.</p>}
     </div>
   )
 }

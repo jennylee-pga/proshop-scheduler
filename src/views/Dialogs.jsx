@@ -420,9 +420,38 @@ export function DayRequestDialog({ ctx, onClose }) {
   const [from, setFrom] = useState(T)
   const [to, setTo] = useState('')
   const [note, setNote] = useState('')
+  // 'dates' = certain dates (day_requests); 'weekly' = every week on chosen weekdays, saved to the
+  // person's standing rules (days off, shifts by weekday, always works).
+  const [often, setOften] = useState('dates')
+  const [wdays, setWdays] = useState([])
+  const [always, setAlways] = useState(false)
+  const hasMids = ctx.types.some((t) => t.kind === 'mid')
+  const toggleW = (d) => setWdays((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
+  const ORDER = [1, 2, 3, 4, 5, 6, 0] // Monday first
   return (
-    <Modal title="Add a schedule request" submitLabel="Add request" onClose={onClose} onSubmit={async () => {
+    <Modal title="Add a schedule request" submitLabel={often === 'weekly' ? 'Add weekly request' : 'Add request'} onClose={onClose} onSubmit={async () => {
       if (!who) throw new Error('Pick who it is for')
+      if (often === 'weekly') {
+        const p = ctx.allStaff.find((s) => s.name === who)
+        if (!p) throw new Error('Person not found')
+        if (!wdays.length) throw new Error('Pick at least one day')
+        const ns = { ...(p.no_shifts || {}) }
+        let daysOff = [...(p.days_off || [])], workDays = [...(p.work_days || [])]
+        for (const d of wdays) {
+          if (k === 'off') {
+            if (!daysOff.includes(d)) daysOff.push(d)
+            workDays = workDays.filter((x) => x !== d); delete ns[d]
+          } else {
+            daysOff = daysOff.filter((x) => x !== d)
+            if (k === 'any') delete ns[d]; else ns[d] = ['open', 'mid', 'close'].filter((x) => x !== k)
+            if (always && !workDays.includes(d)) workDays.push(d)
+          }
+        }
+        await must(supabase.from('staff').update({ days_off: daysOff.sort(), work_days: workDays.sort(), no_shifts: ns }).eq('id', p.id))
+        ctx.toast(`Saved to ${who}'s weekly rules. Fill draft follows it every week; remove it under Requests → Every week.`); ctx.reload()
+        return
+      }
+      if (k === 'mid' || k === 'any') throw new Error('For certain dates, pick days off, opens only or closes only')
       if (!from) throw new Error('Pick a date')
       const end = to || from
       if (end < from) throw new Error('The end date is before the start date')
@@ -435,19 +464,47 @@ export function DayRequestDialog({ ctx, onClose }) {
           {ctx.gridStaff.map((n) => <option key={n}>{n}</option>)}
         </select>
       </label>
+      <div className="f" role="radiogroup" aria-label="How often">
+        <span style={{ fontWeight: 600, fontSize: 15 }}>How often</span>
+        <div className="row-flex" style={{ gap: 16 }}>
+          <label className="check"><input type="radio" name="often" checked={often === 'dates'} onChange={() => { setOften('dates'); if (k === 'mid' || k === 'any') setK('open') }} /> Certain dates</label>
+          <label className="check"><input type="radio" name="often" checked={often === 'weekly'} onChange={() => setOften('weekly')} /> Every week</label>
+        </div>
+      </div>
       <label className="f">What they asked for
         <select value={k} onChange={(e) => setK(e.target.value)}>
-          <option value="off">Days off</option>
-          <option value="open">Opens only on these days</option>
-          <option value="close">Closes only on these days</option>
+          <option value="off">{often === 'weekly' ? 'Day off' : 'Days off'}</option>
+          <option value="open">Opens only</option>
+          <option value="close">Closes only</option>
+          {often === 'weekly' && hasMids && <option value="mid">Mids only</option>}
+          {often === 'weekly' && <option value="any">Any shift (to use with "always works")</option>}
         </select>
       </label>
-      <div className="row-flex">
-        <label className="f" style={{ flex: 1 }}>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label className="f" style={{ flex: 1 }}>To (optional)<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
-      </div>
-      <p className="muted small" style={{ margin: 0 }}>Leave "To" empty for a single day. For a week off, pick the first and last day.</p>
-      <label className="f">Note (optional)<input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Family trip" /></label>
+      {often === 'weekly' ? <>
+        <div className="f" role="group" aria-label="Which days">
+          <span style={{ fontWeight: 600, fontSize: 15 }}>On</span>
+          <div className="days-pick">
+            {ORDER.map((i) => <label key={i}><input type="checkbox" checked={wdays.includes(i)} onChange={() => toggleW(i)} aria-label={DOWL[i]} />{DOW[i]}</label>)}
+          </div>
+        </div>
+        {k !== 'off' && <label className="check"><input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} /> Always works {wdays.length ? wdays.map((d) => DOWL[d] + 's').join(' and ') : 'these days'} (unless they ask for the day off)</label>}
+        <p className="muted small" style={{ margin: 0 }}>
+          {who && k !== 'off' && wdays.length ? (() => {
+            const ds = wdays.map((d) => DOWL[d] + 's').join(' and ')
+            const verb = { open: 'opens', close: 'closes', mid: 'works a mid', any: 'works' }[k]
+            const what = { open: 'an open', close: 'a close', mid: 'a mid' }[k]
+            return always ? `${who} ${verb} every ${ds.replace(/s( and |$)/g, '$1')}. ` : k === 'any' ? '' : `When ${who} works on ${ds}, it's ${what}. `
+          })() : ''}
+          Repeats every week with no end date. Saved to their scheduling rules (also under Preferences → People).
+        </p>
+      </> : <>
+        <div className="row-flex">
+          <label className="f" style={{ flex: 1 }}>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+          <label className="f" style={{ flex: 1 }}>To (optional)<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>Leave "To" empty for a single day. For a week off, pick the first and last day.</p>
+        <label className="f">Note (optional)<input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Family trip" /></label>
+      </>}
     </Modal>
   )
 }

@@ -47,6 +47,39 @@ export function slotGroup(k, idx) {
   return 'open_extra'
 }
 const KIND_WORD = { open: 'opens', mid: 'mids', close: 'closes' }
+const KINDS3 = ['open', 'mid', 'close']
+const cap = (s) => s[0].toUpperCase() + s.slice(1)
+// The shifts someone may work on a weekday, from no_shifts (e.g. { "1": ["mid", "close"] } = opens only on Mondays).
+const allowedOn = (p, d) => KINDS3.filter((k) => !((p.no_shifts || {})[d] || []).includes(k))
+// "Opens only on Mondays", "Opens or mids on Mondays" (= no closes) — whichever reads simpler.
+function dayShiftPhrase(p, d) {
+  const ok = allowedOn(p, d)
+  if (ok.length === 3) return ''
+  if (ok.length === 1) return `${cap(KIND_WORD[ok[0]])} only on ${DOWL[d]}s`
+  const no = KINDS3.filter((k) => !ok.includes(k))
+  return `No ${no.map((k) => KIND_WORD[k]).join(' or ')} on ${DOWL[d]}s`
+}
+// Someone's standing weekly requests, one line each, with the change that removes it.
+// Used on the Requests tab ("Every week") so they can be seen and removed in one place.
+export function weeklyItems(p) {
+  const out = []
+  const ns = p.no_shifts || {}, wd = p.work_days || []
+  if (p.shift_kind && p.shift_kind !== 'any') {
+    out.push({ key: 'kind', text: { open: 'Opens only, every day', close: 'Closes only, every day', prefer_open: 'Opens preferred (closes only when needed)' }[p.shift_kind] || p.shift_kind, patch: { shift_kind: 'any' } })
+  }
+  for (const d of [...(p.days_off || [])].sort()) out.push({ key: `off${d}`, d, text: `Off every ${DOWL[d]}`, patch: { days_off: (p.days_off || []).filter((x) => x !== d) } })
+  const days = [...new Set([...wd, ...Object.keys(ns).filter((d) => (ns[d] || []).length).map(Number)])].sort()
+  for (const d of days) {
+    const shift = dayShiftPhrase(p, d), always = wd.includes(d)
+    const ok = allowedOn(p, d)
+    const text = always
+      ? (ok.length === 1 ? `${cap(KIND_WORD[ok[0]])} every ${DOWL[d]}` : `Works every ${DOWL[d]}${shift ? ` (${shift.replace(/ on \w+$/, '').toLowerCase()})` : ''}`)
+      : shift
+    const rest = { ...ns }; delete rest[d]
+    out.push({ key: `day${d}`, d, text, patch: { work_days: wd.filter((x) => x !== d), no_shifts: rest } })
+  }
+  return out
+}
 export const MAX_AT_LUNCH = 2
 export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
 // Pair rules are set by managers in the app (pair_rules table). These are used until pairs.sql is run.
@@ -69,7 +102,11 @@ export function ruleTag(p) {
   if (p.shift_kind === 'close') t.push('Closes')
   if (p.shift_kind === 'prefer_open') t.push('Opens*')
   if (p.can_lead === false) t.push('No O1/C10')
-  for (const [d, ks] of Object.entries(p.no_shifts || {})) if (ks.length) t.push(`No ${ks.map((k) => KIND_WORD[k]).join('/')} ${DOW[d]}`)
+  for (const [d, ks] of Object.entries(p.no_shifts || {})) {
+    if (!ks.length) continue
+    const ok = allowedOn(p, d)
+    t.push(ok.length === 1 ? `${DOW[d]} ${KIND_WORD[ok[0]]}` : `No ${ks.map((k) => KIND_WORD[k]).join('/')} ${DOW[d]}`)
+  }
   if (SHOW_STATIONS && (p.stations || []).length) t.push(p.stations.join('/'))
   if ((p.days_off || []).length) t.push([...p.days_off].sort().map((d) => DOW[d]).join('/') + ' off')
   if ((p.work_days || []).length) t.push([...p.work_days].sort().map((d) => DOW[d]).join('/') + ' on')
@@ -352,6 +389,23 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
         shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk, l); filled++; touched = true
         placed.add(`${d.date}|${p.name}`)
       }
+      // Requested shifts ("opens only" / "closes only" on a date) are a request to work that shift, so
+      // requesters are placed next, before anyone else claims the opens or closes. Fewest days that week
+      // go first. If more people ask than the day's numbers allow, the extra shift slots are used
+      // (e.g. Open 5). Still within the 5-day limit and everyone's rules.
+      const askers = pool.filter((p) => off?.want?.get(`${d.date}|${p.name}`) && !working(shifts[p.name]) && (week[wk + p.name] || 0) < MAX_DAYS_PER_WEEK)
+        .sort((a, b) => (week[wk + a.name] || 0) - (week[wk + b.name] || 0) || rank[a.name] - rank[b.name])
+      for (const p of askers) {
+        if (coverFirst && !coverRoom(p.name, d.date, shifts)) continue
+        const k = off.want.get(`${d.date}|${p.name}`)
+        const ofKind = k === 'open' ? opens : k === 'close' ? closes : mids
+        const ok = (x) => !taken.has(x) && pairOk(p, x, shifts) && !ruleBreaks(p, d.date, x, off, stationOf(types, d, x), types).length
+        // Day's own slots first, non-lead before lead (leads stay for people who can run them), then extra slots.
+        const l = [...all.filter((x) => kind(x) === k && !leadOf(types, x)), ...all.filter((x) => kind(x) === k), ...ofKind].find(ok)
+        if (!l) continue
+        shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk, l); filled++; touched = true
+        placed.add(`${d.date}|${p.name}`)
+      }
     }
     if (pass === 1) for (const pair of cover) {
       // Only people Fill draft is scheduling can be placed; if the other one was scheduled by hand
@@ -412,6 +466,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   const essential = (row, n, l) => {
     const ls = Object.values(row.shifts)
     if (leadOf(types, l)) return true
+    if (off?.want?.get(`${row.date}|${n}`)) return true // they asked to work this day; don't move them
     if (kind(l) === 'close' && ls.filter((x) => kind(x) === 'close').length <= MIN_CLOSERS) return true
     if (kind(l) === 'mid' && ls.filter((x) => kind(x) === 'mid').length <= MIN_MIDS) return true
     const dow2 = pd(row.date).getDay()
@@ -583,7 +638,7 @@ export function prefPhrases(p, allStaff, types, pairs = DEFAULT_PAIRS) {
   if (p.shift_kind === 'open') out.push('Opens only')
   if (p.shift_kind === 'close') out.push('Closes only')
   if (p.shift_kind === 'prefer_open') out.push('Opens preferred (closes only when needed)')
-  for (const [d, ks] of Object.entries(p.no_shifts || {}).sort()) if (ks.length) out.push(`No ${ks.map((k) => KIND_WORD[k]).join(' or ')} on ${DOWL[d]}s`)
+  for (const [d, ks] of Object.entries(p.no_shifts || {}).sort()) if (ks.length) out.push(dayShiftPhrase(p, +d))
   if (p.can_lead === false) {
     const leads = (types || []).filter((t) => t.lead).map((t) => code(t.label))
     out.push(`Never ${leads.length ? leads.join(' or ') : 'a lead shift'}`)
