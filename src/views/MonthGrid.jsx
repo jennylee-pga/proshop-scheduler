@@ -1,8 +1,8 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { MAX_DAYS_PER_WEEK, isRequested, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
+import { MAX_DAYS_PER_WEEK, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -21,6 +21,7 @@ export default function MonthGrid({ ctx }) {
     ...days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types, ctx.pairs) : [])].map((i) => ({ d, i }))),
     ...(isManager ? weekLimitIssues(days, gridStaff) : []),
     ...(isManager ? openWeekIssues(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : []),
+    ...(isManager ? noMidIssues(days) : []),
   ].sort((a, b) => a.d.date.localeCompare(b.d.date))
   const fair = isManager ? fairness(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : null
   const unevenWeeks = fair ? fair.weeks.filter((w) => fair.uneven(w).length) : []
@@ -138,7 +139,7 @@ function ExcelButton({ ctx }) {
   const [busy, setBusy] = useState(false)
   async function go() {
     setBusy(true)
-    try { await downloadExcel({ month: ctx.month, days: ctx.days, gridStaff: ctx.gridStaff, types: ctx.types }) }
+    try { await downloadExcel({ month: ctx.month, days: ctx.days, gridStaff: ctx.gridStaff, types: ctx.types, off: approvedOff(ctx.reqs, ctx.dayReqs) }) }
     catch (e) { ctx.toast(`Couldn't make the file: ${e.message}`) }
     finally { setBusy(false) }
   }
@@ -250,6 +251,8 @@ function Preferences({ ctx }) {
         ) : <p className="muted small" style={{ margin: '6px 0 0' }}>No pair rules yet.</p>}
       </div>
 
+      <BusyDays ctx={ctx} />
+
       <div className="prefsec">
         <b>People</b> <span className="muted small">· tap a row to see everything, tap a name to change it</span>
         {rows.length ? (
@@ -275,6 +278,52 @@ function Preferences({ ctx }) {
       </div>
       <p className="muted small" style={{ margin: '8px 0 0' }}>One-time requests go on the Requests tab.</p>
     </details>
+  )
+}
+
+// Weekdays from busiest to quietest. Fill draft fills the busiest days first, so when there aren't
+// enough people, shifts are cut from the bottom of this list first.
+function BusyDays({ ctx }) {
+  const [order, setOrder] = useState(ctx.busyOrder)
+  const [busy, setBusy] = useState(false)
+  const saved = ctx.busyOrder.join()
+  useEffect(() => { setOrder(ctx.busyOrder) }, [saved]) // eslint-disable-line react-hooks/exhaustive-deps
+  const DAYN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  const changed = order.join() !== ctx.busyOrder.join()
+  const move = (i, by) => setOrder((o) => {
+    const j = i + by
+    if (j < 0 || j >= o.length) return o
+    const n = [...o]; [n[i], n[j]] = [n[j], n[i]]; return n
+  })
+  async function save() {
+    setBusy(true)
+    try {
+      await must(supabase.from('settings').upsert({ key: 'busy_order', value: order, updated_at: new Date().toISOString() }))
+      ctx.toast('Busiest days saved. Fill draft will use this order.'); ctx.reload()
+    } catch (e) { ctx.toast(ctx.settings === null ? 'Re-run supabase/schema.sql first, then try again.' : e.message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="prefsec">
+      <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+        <b>Busiest days</b>
+        {changed && <div className="row-flex">
+          <button className="btn sm ghost" type="button" onClick={() => setOrder(ctx.busyOrder)}>Undo</button>
+          <button className="btn sm pri" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save order'}</button>
+        </div>}
+      </div>
+      <p className="muted small" style={{ margin: '4px 0 6px' }}>Busiest at the top. When there aren't enough people, Fill draft cuts shifts from the bottom of the list first. Every day still keeps at least one mid.</p>
+      <ol className="busylist">
+        {order.map((d, i) => (
+          <li key={d}>
+            <span className="bn">{i + 1}</span>
+            <span className="bd">{DAYN[d]}</span>
+            <span className="bt muted small">{i === 0 ? 'busiest' : i === order.length - 1 ? 'quietest · cut first' : ''}</span>
+            <button type="button" className="mv" aria-label={`Move ${DAYN[d]} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button type="button" className="mv" aria-label={`Move ${DAYN[d]} down`} disabled={i === order.length - 1} onClick={() => move(i, 1)}>↓</button>
+          </li>
+        ))}
+      </ol>
+    </div>
   )
 }
 

@@ -118,6 +118,14 @@ create table if not exists public.pair_rules (
 alter table public.pair_rules drop constraint if exists pair_rules_kind_check;
 alter table public.pair_rules add constraint pair_rules_kind_check check (kind in ('opposite', 'same', 'cover'));
 
+-- App settings managers change in the app, e.g. busy_order = weekdays from busiest to quietest
+-- ([6,5,0,4,1,2,3] = Sat, Fri, Sun, Thu, Mon, Tue, Wed). Fill draft takes shortages from the quietest days first.
+create table if not exists public.settings (
+  key        text primary key,
+  value      jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
 -- ---------- Who is signed in ----------
 
 create or replace function public.is_manager() returns boolean
@@ -143,6 +151,7 @@ alter table public.requests    enable row level security;
 alter table public.months      enable row level security;
 alter table public.day_requests enable row level security;
 alter table public.pair_rules  enable row level security;
+alter table public.settings    enable row level security;
 
 -- The public can read staff names and roles, but never their emails.
 revoke select on public.staff from anon;
@@ -159,6 +168,9 @@ drop policy if exists types_write on public.shift_types;
 create policy types_write on public.shift_types for all to authenticated using (public.is_manager()) with check (public.is_manager());
 
 -- Schedule requests are managers-only (staff can't see them).
+drop policy if exists settings_all on public.settings;
+create policy settings_all on public.settings for all to authenticated using (public.is_manager()) with check (public.is_manager());
+
 drop policy if exists pairs_all on public.pair_rules;
 create policy pairs_all on public.pair_rules for all to authenticated using (public.is_manager()) with check (public.is_manager());
 

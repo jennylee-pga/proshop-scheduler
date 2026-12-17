@@ -2,6 +2,10 @@
 import { DOW, DOWL, SHOW_STATIONS, code, fmt, hasShifts, info, iso, kind, leadOf, pd, slotNum, stationOf, working } from './schedule.js'
 
 export const MIN_CLOSERS = 4
+export const MIN_MIDS = 1 // when a day calls for mids, it always gets at least one
+// Weekdays from busiest to quietest (0 = Sunday). Shortages come from the quietest days first.
+// Managers change this in the app (Preferences > Busiest days).
+export const DEFAULT_BUSY_ORDER = [6, 5, 0, 4, 1, 2, 3] // Sat, Fri, Sun, Thu, Mon, Tue, Wed
 const KIND_WORD = { open: 'opens', mid: 'mids', close: 'closes' }
 export const MAX_AT_LUNCH = 2
 export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
@@ -180,7 +184,8 @@ export function patternFrom(days) {
 // shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
 // opposite = pairs of names who must work opposite shifts on days they both work (one opens, the other
 // closes), e.g. [['Shaw', 'Jenny']]. They also aren't given mids, since a mid is neither.
-export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [] }) {
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [], busyOrder = DEFAULT_BUSY_ORDER }) {
+  const busyRank = (date) => { const i = busyOrder.indexOf(pd(date).getDay()); return i < 0 ? 7 : i }
   // Pair rules about the kind of shift: opposite (one opens, one closes; no mids) or same.
   const oppOf = {}, sameOf = {}
   const link = (map, [a, b]) => { (map[a] = map[a] || []).push(b); (map[b] = map[b] || []).push(a) }
@@ -231,12 +236,15 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     return free.length - (want.open + (want.mid || 0) + want.close)
   }
   todo.sort((a, b) => weekKey(a.date).localeCompare(weekKey(b.date)) || room(a) - room(b) || a.date.localeCompare(b.date))
+  // The last pass fills the busiest days of each week first, so anything that can't be covered
+  // (everyone already has 5 days) comes from the quietest days.
+  const byBusy = [...todo].sort((a, b) => weekKey(a.date).localeCompare(weekKey(b.date)) || busyRank(a.date) - busyRank(b.date) || a.date.localeCompare(b.date))
 
   // Two passes: first give every day its minimum closers and its lead shifts, then fill everything else. If there aren't
   // enough people (e.g. everyone already has 5 days that week), the shortage falls on opens and mids, not closers.
   const touchedDates = new Set()
   // Pass 0: people who always work this weekday (e.g. Shaw and Jenny on Fridays and Saturdays) go on first.
-  for (const pass of [0, 1, 2]) for (const d0 of todo) {
+  for (const pass of [0, 1, 2]) for (const d0 of (pass === 2 ? byBusy : todo)) {
     const d = cur[d0.date]
     const dow = pd(d.date).getDay(), want = pattern[dow] || { open: 0, mid: 0, close: 0 }
     const shifts = { ...Object.fromEntries(people.map((p) => [p.name, 'OFF'])), ...d.shifts }
@@ -249,8 +257,8 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     // Closes and mids first: opens-only people can't take them, so this leaves the opens for them.
     const all = [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]
     const need = pass === 0 ? [] : (pass === 1
-      // Pass 1: the minimum closers plus the lead shifts (O1 opening, C10 closing procedure).
-      ? [...new Set([...closes.slice(0, Math.min(want.close, MIN_CLOSERS)), ...all.filter((l) => leadOf(types, l))])]
+      // Pass 1: the minimum closers, one mid, and the lead shifts (O1 opening, C10 closing procedure).
+      ? [...new Set([...closes.slice(0, Math.min(want.close, MIN_CLOSERS)), ...mids.slice(0, Math.min(want.mid || 0, MIN_MIDS)), ...all.filter((l) => leadOf(types, l))])]
       : [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]).filter((l) => !taken.has(l))
     // Pass 1 also makes sure one of each cover pair (Jeremy / Abelino) works, so their days off don't overlap.
     // Whoever has fewer days that week takes it, so their days off alternate.
@@ -316,6 +324,57 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     cur[d.date] = row
     if (touched) touchedDates.add(d.date)
   }
+  // Rebalance step: shortages should land on the quietest days. When a busier day is short and a quieter
+  // day in the same week is staffed, move someone from the quieter day to the busier one, as long as it
+  // breaks no rule and the quieter day keeps its 4 closers, one mid and lead shifts.
+  const coverMate = {}
+  for (const [a2, b2] of cover) { coverMate[a2] = [...(coverMate[a2] || []), b2]; coverMate[b2] = [...(coverMate[b2] || []), a2] }
+  const essential = (row, n, l) => {
+    const ls = Object.values(row.shifts)
+    if (leadOf(types, l)) return true
+    if (kind(l) === 'close' && ls.filter((x) => kind(x) === 'close').length <= MIN_CLOSERS) return true
+    if (kind(l) === 'mid' && ls.filter((x) => kind(x) === 'mid').length <= MIN_MIDS) return true
+    const dow2 = pd(row.date).getDay()
+    for (const m of coverMate[n] || []) {
+      const pm = loose[m]
+      const bothOff = (loose[n]?.days_off || []).includes(dow2) && (pm?.days_off || []).includes(dow2)
+      if (pm && !bothOff && !working(row.shifts[m])) return true // they'd both be off
+    }
+    for (const m of sameOf[n] || []) if (working(row.shifts[m])) return true // keep same-shift pairs together
+    return false
+  }
+  for (let guard = 0; guard < 400; guard++) {
+    let moved = false
+    const order = [...short].sort((a2, b2) => busyRank(a2.date) - busyRank(b2.date))
+    for (const s2 of order) {
+      if (moved) break
+      const A = cur[s2.date], wk = weekKey(s2.date)
+      const quieter = Object.values(cur).filter((B) => B.date >= from && !B.closed && hasShifts(B) && weekKey(B.date) === wk && busyRank(B.date) > busyRank(s2.date))
+        .sort((b1, b2) => busyRank(b2.date) - busyRank(b1.date))
+      for (const B of quieter) {
+        if (moved) break
+        for (const [n, lb] of Object.entries(B.shifts)) {
+          if (!working(lb) || !placed.has(`${B.date}|${n}`) || working((A.shifts || {})[n])) continue
+          const p = pool.find((q) => q.name === n)
+          if (!p || essential(B, n, lb)) continue
+          if (!pairOk(p, s2.label, A.shifts) || ruleBreaks(p, A.date, s2.label, off, stationOf(types, A, s2.label), types).length) continue
+          if (kind(lb) === 'open' && kind(s2.label) !== 'open') {
+            const wkDays2 = Object.values(cur).filter((x) => weekKey(x.date) === wk)
+            if (wkDays2.filter((x) => kind((x.shifts || {})[n]) === 'open').length <= 1) continue // keep their weekly open
+          }
+          cur[B.date] = { ...B, shifts: { ...B.shifts, [n]: 'OFF' }, unfilled: [...new Set([...(B.unfilled || []), lb])] }
+          cur[A.date] = { ...A, shifts: { ...A.shifts, [n]: s2.label }, unfilled: (A.unfilled || []).filter((u) => u !== s2.label) }
+          placed.delete(`${B.date}|${n}`); placed.add(`${A.date}|${n}`)
+          short.splice(short.indexOf(s2), 1, { date: B.date, label: lb })
+          touchedDates.add(A.date); touchedDates.add(B.date)
+          moved = true
+          break
+        }
+      }
+    }
+    if (!moved) break
+  }
+
   // Weekly-open step: everyone who works a week gets at least one open in it. Someone with only
   // closes/mids trades one of their shifts with a person who has an open that day, as long as neither
   // breaks a rule. Trades go to people with more than one open that week first, and to people who
@@ -416,6 +475,14 @@ export function prefPhrases(p, allStaff, types, pairs = DEFAULT_PAIRS) {
   for (const pair of pairs.same || []) if (pair.includes(p.name)) out.push(`Same shift type as ${pair.find((n) => n !== p.name)} when both work`)
   if (SHOW_STATIONS && (p.stations || []).length) out.push(`Stations: ${p.stations.join(', ')}`)
   return out
+}
+
+// Days with no mid at all, in a month that uses mids (so a day off for both mids stands out).
+export function noMidIssues(days) {
+  const used = days.some((d) => !d.closed && Object.values(d.shifts || {}).some((l) => kind(l) === 'mid'))
+  if (!used) return []
+  return days.filter((d) => !d.closed && hasShifts(d) && Object.values(d.shifts).some(working) && !Object.values(d.shifts).some((l) => kind(l) === 'mid'))
+    .map((d) => ({ d, i: { t: 'nomid', msg: 'No mid shift this day (should have at least one)' } }))
 }
 
 // Anyone who works in a Monday–Sunday week but has no open in it (people set to closes only are skipped).

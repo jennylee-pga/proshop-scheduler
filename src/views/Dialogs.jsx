@@ -301,7 +301,7 @@ export function FillDialog({ ctx, onClose }) {
       const start = redo ? clearForRegenerate({ days, staff: staffForFill, from: T }) : days
       // Pair rules from the Preferences card: opposite shifts, and never both off.
       const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo,
-        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover, same: ctx.pairs.same })
+        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover, same: ctx.pairs.same, busyOrder: ctx.busyOrder })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
@@ -350,6 +350,10 @@ export function FillDialog({ ctx, onClose }) {
         const n = (ctx.dayReqs || []).filter((r) => r.start_date <= last && r.end_date >= first).length
         return n ? <p className="small" style={{ margin: 0 }}><b>{n} schedule request{n > 1 ? 's' : ''}</b> for {monthName(month)} will be followed (Requests tab).</p> : null
       })()}
+      <p className="small" style={{ margin: 0 }}>
+        Every day gets at least one mid (when mids are set). If there aren't enough people, shifts are cut from the quietest days first:
+        {' '}<b>{[...ctx.busyOrder].reverse().map((d) => DOW[d]).join(', ')}</b> (change this under Preferences → Busiest days).
+      </p>
       <p className="muted small" style={{ margin: 0 }}>
         Works from today on. Follows everyone's days off and shift rules, never puts anyone on O1 or C10 who can't run
         those procedures, never gives anyone more than 5 days in a week, keeps at least {MIN_CLOSERS} closers, skips approved

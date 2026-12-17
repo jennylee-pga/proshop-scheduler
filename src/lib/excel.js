@@ -1,5 +1,6 @@
 // Builds the printable Excel version of a month: dates down the side, staff across the top,
 // events on the right, shift times and lunch order underneath. Landscape, one page wide.
+import { isRequested } from './rules.js'
 import { DOW, MON, byDay, code, hasShifts, info, kind, monthName, pd, stationList, stationOf, working } from './schedule.js'
 
 const C = {
@@ -13,7 +14,9 @@ const fill = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } }
 const thin = { style: 'thin', color: { argb: C.line } }
 const box = { top: thin, left: thin, bottom: thin, right: thin }
 
-export function buildWorkbook(ExcelJS, { month, days, gridStaff, types }) {
+// off = approvedOff(reqs, dayReqs) from rules.js: cells that came from a request get a black border.
+export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
+  const asked = [] // [row, col] of cells from a request
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Pro Shop Schedule'
   const nCols = gridStaff.length + 3 // Date, Day, staff..., Events
@@ -34,7 +37,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types }) {
   ws.getRow(1).height = 28
   ws.mergeCells(2, 1, 2, nCols)
   Object.assign(ws.getCell(2, 1), {
-    value: [o && `Opens ${o.start_time}–${o.end_time}`, m && `Mids ${m.start_time}–${m.end_time}`, c && `Closes ${c.start_time}–${c.end_time}`, ...types.filter((t) => t.lead).map((t) => `${t.label}: ${t.lead.toLowerCase()}`), 'Lunch times are listed below the schedule'].filter(Boolean).join('   ·   '),
+    value: [o && `Opens ${o.start_time}–${o.end_time}`, m && `Mids ${m.start_time}–${m.end_time}`, c && `Closes ${c.start_time}–${c.end_time}`, ...types.filter((t) => t.lead).map((t) => `${t.label}: ${t.lead.toLowerCase()}`), 'Lunch times below'].filter(Boolean).join('   ·   '),
     font: { size: 11, color: { argb: C.mut } },
   })
   ws.getRow(2).height = 20
@@ -67,6 +70,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types }) {
     } else {
       gridStaff.forEach((n, i) => {
         const l = (d.shifts || {})[n] || 'OFF', k = kind(l)
+        if (off && isRequested(off, d.date, n, l)) asked.push([r, i + 3])
         base(row.getCell(i + 3), working(l)
           ? { value: l, fill: fill(kfill[k]), font: { bold: true, size: 11, color: { argb: kink[k] } } }
           : { value: 'OFF', font: { size: 10, color: { argb: 'FFA6ADA9' } } })
@@ -76,6 +80,16 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types }) {
     base(row.getCell(nCols), { value: ev, alignment: { horizontal: 'left', vertical: 'middle', wrapText: true }, font: { size: 10, color: { argb: C.ink } } })
     if (ev.length > 34) row.height = 30
     r++
+  }
+
+  // Black border around cells that came from a request (as in the app). Neighbouring cells get the same
+  // thick edge on their shared side, so the box shows in Excel, Numbers and Google Sheets alike.
+  const thick = { style: 'thick', color: { argb: 'FF111111' } }
+  for (const [rr, cc] of asked) {
+    const cell = ws.getCell(rr, cc)
+    cell.border = { top: thick, left: thick, bottom: thick, right: thick }
+    const side = (r2, c2, edge) => { const x = ws.getCell(r2, c2); x.border = { ...(x.border || {}), [edge]: thick } }
+    side(rr, cc - 1, 'right'); side(rr, cc + 1, 'left'); if (rr > 4) side(rr - 1, cc, 'bottom'); side(rr + 1, cc, 'top')
   }
 
   // Shift times and lunch order, under the grid, laid out sideways so it stays on the same page.
@@ -96,6 +110,8 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types }) {
     ws.getRow(r).height = li === 1 ? 28 : 20
     r++
   })
+  // Explain the black boxes in the header line, so the sheet still prints on one page.
+  if (asked.length) ws.getCell(2, 1).value = `${ws.getCell(2, 1).value}   ·   Black box = from a request`
   stationsSheet(wb, { month, days, types })
   return wb
 }
