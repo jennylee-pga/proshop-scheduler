@@ -25,6 +25,9 @@ alter table public.staff add column if not exists equal_share boolean not null d
 do $$ begin
   alter table public.staff add constraint staff_shift_kind_chk check (shift_kind in ('any', 'open', 'close'));
 exception when duplicate_object then null; end $$;
+-- 'prefer_open' = opens, but a close is fine when needed (e.g. so everyone gets an open each week).
+alter table public.staff drop constraint if exists staff_shift_kind_chk;
+alter table public.staff add constraint staff_shift_kind_chk check (shift_kind in ('any', 'open', 'prefer_open', 'close'));
 
 create table if not exists public.shift_types (
   label      text primary key,               -- e.g. 'Open 1', 'Close 6'

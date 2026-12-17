@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { MAX_DAYS_PER_WEEK, isRequested, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
+import { MAX_DAYS_PER_WEEK, isRequested, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -20,6 +20,7 @@ export default function MonthGrid({ ctx }) {
   const all = [
     ...days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types) : [])].map((i) => ({ d, i }))),
     ...(isManager ? weekLimitIssues(days, gridStaff) : []),
+    ...(isManager ? openWeekIssues(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : []),
   ].sort((a, b) => a.d.date.localeCompare(b.d.date))
   const fair = isManager ? fairness(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : null
   const unevenWeeks = fair ? fair.weeks.filter((w) => fair.uneven(w).length) : []

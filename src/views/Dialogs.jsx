@@ -217,6 +217,7 @@ export function StaffDialog({ ctx, person, onClose }) {
         <label className="f">Shifts they work
           <select value={shiftKind} onChange={(e) => setShiftKind(e.target.value)}>
             <option value="any">Opens and closes</option>
+            <option value="prefer_open">Opens, closes only when needed</option>
             <option value="open">Opens only</option>
             <option value="close">Closes only</option>
           </select>
@@ -350,7 +351,7 @@ export function FillDialog({ ctx, onClose }) {
         Works from today on. Follows everyone's days off and shift rules, never puts anyone on O1 or C10 who can't run
         those procedures, never gives anyone more than 5 days in a week, keeps at least {MIN_CLOSERS} closers, skips approved
         time off, and evens out shifts week by week,
-        then across the month. Jenny and Shaw are only scheduled when switched on above; otherwise schedule them by hand.
+        then across the month, and gives everyone at least one open each week. Jenny and Shaw are only scheduled when switched on above; otherwise schedule them by hand.
       </p>
       <div>
         <b>Slots to fill each day</b>
