@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { supabase, must } from '../supabase.js'
-import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
+import { DOW, byDay, clock, typesFor, timesSource, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
 import { RULE_NAMES, MAX_DAYS_PER_WEEK, weekKey, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
@@ -293,6 +293,7 @@ function Preferences({ ctx }) {
       </div>
 
       <RuleOrder ctx={ctx} />
+      <ShiftTimes ctx={ctx} />
       <BusyDays ctx={ctx} />
 
       <div className="prefsec">
@@ -326,10 +327,12 @@ function Preferences({ ctx }) {
 // Which rule wins when Fill draft can't meet both (e.g. Shaw and Jenny's 5 days run out before
 // Sunday: keep one of them on Sunday, or keep them both on Friday and Saturday).
 function RuleOrder({ ctx }) {
-  const [order, setOrder] = useState(ctx.ruleOrder)
+  const current = ctx.ruleOrder
+  const NAMES = RULE_NAMES
+  const [order, setOrder] = useState(current)
   const [busy, setBusy] = useState(false)
-  const saved = ctx.ruleOrder.join()
-  useEffect(() => { setOrder(ctx.ruleOrder) }, [saved]) // eslint-disable-line react-hooks/exhaustive-deps
+  const saved = current.join()
+  useEffect(() => { setOrder(current) }, [saved]) // eslint-disable-line react-hooks/exhaustive-deps
   const changed = order.join() !== saved
   const explain = {
     cover: 'A pair like Shaw & Jenny always has one of them working, even if one misses an always-works day',
@@ -348,7 +351,7 @@ function RuleOrder({ ctx }) {
       <div className="row-flex" style={{ justifyContent: 'space-between' }}>
         <b>When rules clash</b>
         {changed && <div className="row-flex">
-          <button className="btn sm ghost" type="button" onClick={() => setOrder(ctx.ruleOrder)}>Undo</button>
+          <button className="btn sm ghost" type="button" onClick={() => setOrder(current)}>Undo</button>
           <button className="btn sm pri" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save order'}</button>
         </div>}
       </div>
@@ -357,13 +360,120 @@ function RuleOrder({ ctx }) {
         {order.map((k, i) => (
           <li key={k}>
             <span className="bn">{i + 1}</span>
-            <span className="bd">{RULE_NAMES[k]}<span className="muted small" style={{ display: 'block', fontWeight: 400 }}>{explain[k]}</span></span>
+            <span className="bd">{NAMES[k]}<span className="muted small" style={{ display: 'block', fontWeight: 400 }}>{explain[k]}</span></span>
             <span />
-            <button type="button" className="mv" aria-label={`Move ${RULE_NAMES[k]} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-            <button type="button" className="mv" aria-label={`Move ${RULE_NAMES[k]} down`} disabled={i === order.length - 1} onClick={() => move(i, 1)}>↓</button>
+            <button type="button" className="mv" aria-label={`Move ${NAMES[k]} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button type="button" className="mv" aria-label={`Move ${NAMES[k]} down`} disabled={i === order.length - 1} onClick={() => move(i, 1)}>↓</button>
           </li>
         ))}
       </ol>
+    </div>
+  )
+}
+
+// Start and end times for opens, mids and closes, and each slot's lunch, starting from a chosen month.
+// That month and every later one use them, until a later month has its own times. Earlier months keep theirs.
+const to24 = (t) => { const m = String(t || '').match(/(\d+):(\d+)\s*(AM|PM)/i); if (!m) return ''; let h = +m[1] % 12; if (/pm/i.test(m[3])) h += 12; return `${String(h).padStart(2, '0')}:${m[2]}` }
+const to12 = (v) => { const [h, mi] = v.split(':').map(Number); return `${h % 12 || 12}:${String(mi).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}` }
+const mins = (v) => { const [h, mi] = v.split(':').map(Number); return h * 60 + mi }
+const addMonths = (m, n) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
+function ShiftTimes({ ctx }) {
+  const changes = ctx.timeChanges // null = the shift_times table isn't there yet (shift-times.sql not run)
+  const [from, setFrom] = useState(ctx.month)
+  useEffect(() => { setFrom(ctx.month) }, [ctx.month])
+  const types = typesFor(ctx.baseTypes, changes || [], from)
+  const source = timesSource(changes || [], from)
+  const own = source === from
+  const KINDS = [['open', 'Opens'], ['mid', 'Mids'], ['close', 'Closes']].filter(([k]) => types.some((t) => t.kind === k))
+  const start = () => {
+    const kinds = Object.fromEntries(KINDS.map(([k]) => { const t = types.find((x) => x.kind === k); return [k, { start: to24(t.start_time), end: to24(t.end_time) }] }))
+    return { kinds, lunch: Object.fromEntries(types.map((t) => [t.label, to24(t.lunch)])) }
+  }
+  const savedKey = from + JSON.stringify(types.map((t) => [t.label, t.start_time, t.end_time, t.lunch]))
+  const [v, setV] = useState(start)
+  const [busy, setBusy] = useState(false)
+  const [showLunch, setShowLunch] = useState(false)
+  useEffect(() => { setV(start()) }, [savedKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = JSON.stringify(v) !== JSON.stringify(start())
+  const setK = (k, f, x) => setV((o) => ({ ...o, kinds: { ...o.kinds, [k]: { ...o.kinds[k], [f]: x } } }))
+  // Months to choose from: every month in the app, plus the next 12 from today.
+  const now = todayIso().slice(0, 7)
+  const options = [...new Set([...ctx.months, ...Array.from({ length: 13 }, (_, i) => addMonths(now, i)), from])].sort()
+  const starts = [...new Set((changes || []).map((r) => r.from_month))].sort()
+  const later = starts.find((m) => m > from)
+  async function save() {
+    if (!changes) return ctx.toast('Run supabase/shift-times.sql in Supabase first, then try again.')
+    for (const [k, name] of KINDS) {
+      const x = v.kinds[k]
+      if (!x.start || !x.end) return ctx.toast(`Enter both times for ${name.toLowerCase()}`)
+      if (mins(x.end) <= mins(x.start)) return ctx.toast(`${name} end before they start`)
+    }
+    for (const t of types) {
+      const l = v.lunch[t.label], x = v.kinds[t.kind]
+      if (l && x && (mins(l) < mins(x.start) || mins(l) >= mins(x.end))) return ctx.toast(`${t.label}'s lunch (${to12(l)}) is outside its shift`)
+    }
+    setBusy(true)
+    try {
+      await must(supabase.from('shift_times').upsert(types.map((t) => ({
+        from_month: from, label: t.label, start_time: to12(v.kinds[t.kind].start), end_time: to12(v.kinds[t.kind].end), lunch: v.lunch[t.label] ? to12(v.lunch[t.label]) : '',
+      }))))
+      ctx.toast(`Saved. ${monthName(from)}${later ? ` through ${monthName(addMonths(later, -1))}` : ' and later months'} use these times.`); ctx.reload()
+    } catch (e) { ctx.toast(e.message) } finally { setBusy(false) }
+  }
+  async function remove() {
+    if (!window.confirm(`Remove the times starting ${monthName(from)}? It goes back to ${timesSource(changes, addMonths(from, -1)) ? `the times from ${monthName(timesSource(changes, addMonths(from, -1)))}` : 'the original times'}.`)) return
+    setBusy(true)
+    try { await must(supabase.from('shift_times').delete().eq('from_month', from)); ctx.toast('Removed.'); ctx.reload() }
+    catch (e) { ctx.toast(e.message) } finally { setBusy(false) }
+  }
+  const byLunch = {}
+  for (const t of types) { const l = v.lunch[t.label]; if (l) (byLunch[l] = byLunch[l] || []).push(t.label) }
+  const crowded = Object.entries(byLunch).filter(([, ls]) => ls.length > 2)
+  return (
+    <div className="prefsec">
+      <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+        <b>Shift times</b>
+        {changed && <div className="row-flex">
+          <button className="btn sm ghost" type="button" onClick={() => setV(start())}>Undo</button>
+          <button className="btn sm pri" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : `Save from ${monthName(from).split(' ')[0]}`}</button>
+        </div>}
+      </div>
+      <div className="row-flex" style={{ margin: '6px 0', flexWrap: 'wrap', gap: 8 }}>
+        <label className="small" style={{ fontWeight: 600 }}>Starting
+          {' '}<select value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Times starting from month">
+            {options.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+          </select>
+        </label>
+        <span className="muted small">
+          {own ? `${monthName(from)} has its own times` : source ? `Same as ${monthName(source)} for now` : 'The original times for now'}
+          {later ? ` · ${monthName(later)} has its own` : ''}
+        </span>
+        {own && <button type="button" className="linkish small" disabled={busy} onClick={remove}>Remove</button>}
+      </div>
+      <p className="muted small" style={{ margin: '0 0 6px' }}>Saved times apply from that month on (and its Excel download and calendar files). Earlier months keep their times.</p>
+      {changes === null && <div className="note small" style={{ marginBottom: 6 }}>To save times by month, run <b>supabase/shift-times.sql</b> in Supabase once.</div>}
+      <div className="times">
+        {KINDS.map(([k, name]) => (
+          <div key={k} className="trow">
+            <span className="tk">{name}</span>
+            <input type="time" step="900" value={v.kinds[k].start} onChange={(e) => setK(k, 'start', e.target.value)} aria-label={`${name} start`} />
+            <span className="muted">to</span>
+            <input type="time" step="900" value={v.kinds[k].end} onChange={(e) => setK(k, 'end', e.target.value)} aria-label={`${name} end`} />
+          </div>
+        ))}
+      </div>
+      <button type="button" className="linkish small" style={{ marginTop: 6 }} onClick={() => setShowLunch((x) => !x)}>{showLunch ? 'Hide lunch times' : 'Lunch times'}</button>
+      {showLunch && (
+        <div className="times lunches">
+          {types.map((t) => (
+            <div key={t.label} className="trow">
+              <span className="tk">{t.label}</span>
+              <input type="time" step="900" value={v.lunch[t.label] || ''} onChange={(e) => setV((o) => ({ ...o, lunch: { ...o.lunch, [t.label]: e.target.value } }))} aria-label={`${t.label} lunch`} />
+            </div>
+          ))}
+          {crowded.length > 0 && <p className="small" style={{ margin: '4px 0 0', color: '#b45309' }}>More than 2 at lunch at {crowded.map(([l, ls]) => `${to12(l)} (${ls.join(', ')})`).join('; ')}.</p>}
+        </div>
+      )}
     </div>
   )
 }

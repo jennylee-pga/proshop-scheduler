@@ -9,7 +9,7 @@ const PUBLIC_STAFF = 'id,name,role,on_schedule,active,sort'
 // and keeps them fresh with Supabase realtime plus a refetch when the tab regains focus.
 // email is the signed-in manager's email, or null for staff viewing without signing in.
 export function useSchedule(email) {
-  const [base, setBase] = useState({ loading: true, staff: [], types: [], months: [], published: {}, error: '' })
+  const [base, setBase] = useState({ loading: true, staff: [], types: [], timeChanges: [], months: [], published: {}, error: '' })
   const [month, setMonth] = useState(null)
   const [days, setDays] = useState(null)
   const [reqs, setReqs] = useState([])
@@ -32,7 +32,10 @@ export function useSchedule(email) {
       ])
       const months = ms.map((r) => r.month)
       const published = Object.fromEntries(ms.map((r) => [r.month, r.published]))
-      setBase({ loading: false, staff, types, months, published, error: '' })
+      // Shift times that start from a given month. null = table not there yet (shift-times.sql not run).
+      let timeChanges = null
+      try { timeChanges = await must(supabase.from('shift_times').select('*').order('from_month')) } catch { /* use the original times */ }
+      setBase({ loading: false, staff, types, timeChanges, months, published, error: '' })
       const now = todayIso().slice(0, 7)
       setMonth((m) => (m && months.includes(m) ? m : months.includes(now) ? now : months[months.length - 1] || null))
     } catch (e) {

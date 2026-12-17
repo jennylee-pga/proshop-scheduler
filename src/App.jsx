@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { configured, supabase } from './supabase.js'
 import { useSchedule } from './lib/useSchedule.js'
-import { monthName, todayIso } from './lib/schedule.js'
+import { monthName, todayIso, typesFor } from './lib/schedule.js'
 import Login from './views/Login.jsx'
 import MyShifts from './views/MyShifts.jsx'
 import DayView from './views/DayView.jsx'
 import MonthGrid from './views/MonthGrid.jsx'
 import Requests from './views/Requests.jsx'
-import { DEFAULT_BUSY_ORDER, DEFAULT_RULE_ORDER, RULE_NAMES, pairsFrom } from './lib/rules.js'
+import { DEFAULT_BUSY_ORDER, DEFAULT_RULE_ORDER, RULE_NAMES, pairsFrom, slotOrderFrom } from './lib/rules.js'
 import { RequestDialog, CellDialog, DayDialog, StaffDialog, FillDialog, DayRequestDialog, PairDialog } from './views/Dialogs.jsx'
 
 const VIEWS = ['mine', 'day', 'month', 'requests']
@@ -95,7 +95,10 @@ function Schedule({ email, onSignIn }) {
     staff: data.staff.filter((s) => s.active),
     allStaff: data.staff,
     gridStaff: data.staff.filter((s) => s.active && s.on_schedule).map((s) => s.name),
-    types: data.types,
+    types: typesFor(data.types, data.timeChanges, data.month), // this month's shift times
+    baseTypes: data.types, // original times (shift_types), before any month's changes
+    timeChanges: data.timeChanges, // rows from shift_times, or null before shift-times.sql is run
+    months: data.months,
     month: data.month,
     days,
     edgeDays: data.edgeDays || [], // neighbouring month's days in this month's first/last week (read only)
@@ -107,6 +110,7 @@ function Schedule({ email, onSignIn }) {
     busyOrder: Array.isArray(data.settings?.busy_order) && data.settings.busy_order.length === 7 ? data.settings.busy_order : DEFAULT_BUSY_ORDER,
     ruleOrder: Array.isArray(data.settings?.rule_order) && DEFAULT_RULE_ORDER.every((k) => data.settings.rule_order.includes(k)) && data.settings.rule_order.every((k) => RULE_NAMES[k])
       ? data.settings.rule_order : DEFAULT_RULE_ORDER,
+    slotOrder: slotOrderFrom(data.settings?.slot_order), // Fill dialog > Which shifts to fill first
     cur, setCur,
     go,
     toast: setToastMsg,

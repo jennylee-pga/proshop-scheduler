@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import Modal from '../components/Modal.jsx'
 import { supabase, must } from '../supabase.js'
 import { DOW, DOWL, byDay, fmt, hasShifts, info, monthName, span, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
-import { MIN_CLOSERS, approvedOff, clearForRegenerate, fillDraft, patternFrom, ruleBreaks, shortText } from '../lib/rules.js'
+import { MIN_CLOSERS, approvedOff, slotNames, clearForRegenerate, fillDraft, patternFrom, ruleBreaks, shortText } from '../lib/rules.js'
 
 export function RequestDialog({ ctx, type, date, slot, onClose }) {
   const { me, days, gridStaff } = ctx
@@ -293,15 +293,27 @@ export function FillDialog({ ctx, onClose }) {
 
   const set = (i, k, v) => setPattern((p) => p.map((x, j) => (j === i ? { ...x, [k]: Math.max(minOf(k), Math.min(max[k], +v || 0)) } : x)))
   const T = todayIso()
+  // Which shifts to fill first when a day is short. Worded from the counts above, and saved for next time.
+  const [slotOrder, setSlotOrder] = useState(ctx.slotOrder)
+  const names = pattern ? slotNames(pattern) : {}
+  const shown = slotOrder.filter((k) => names[k])
+  const moveSlot = (k, by) => setSlotOrder((o) => {
+    const i = shown.indexOf(k), other = shown[i + by]
+    if (!other) return o
+    const n = [...o], a = n.indexOf(k), b = n.indexOf(other); [n[a], n[b]] = [n[b], n[a]]; return n
+  })
 
   return (
     <Modal title={`Fill draft · ${monthName(month)}`} submitLabel={mode === 'redo' ? 'Regenerate' : 'Fill empty slots'} onClose={onClose} onSubmit={async () => {
       if (!pattern) throw new Error('Still loading')
       const redo = mode === 'redo'
+      if (slotOrder.join() !== ctx.slotOrder.join()) {
+        try { await must(supabase.from('settings').upsert({ key: 'slot_order', value: slotOrder, updated_at: new Date().toISOString() })) } catch { /* still fill with it */ }
+      }
       const start = redo ? clearForRegenerate({ days, staff: staffForFill, from: T }) : days
       // Pair rules from the Preferences card: opposite shifts, and never both off.
       const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo,
-        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover, same: ctx.pairs.same, busyOrder: ctx.busyOrder, context: ctx.edgeDays, ruleOrder: ctx.ruleOrder })
+        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover, same: ctx.pairs.same, busyOrder: ctx.busyOrder, context: ctx.edgeDays, ruleOrder: ctx.ruleOrder, slotOrder })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
@@ -378,6 +390,24 @@ export function FillDialog({ ctx, onClose }) {
           </div>
         )}
       </div>
+      {pattern && shown.length > 1 && (
+        <div>
+          <b>Which shifts to fill first</b>
+          <p className="muted small" style={{ margin: '2px 0 8px' }}>When there aren't enough people for a day, the top of this list is filled first and the bottom is left empty. It follows the numbers above and is saved for next time.</p>
+          <ol className="busylist rulelist">
+            {shown.map((k, i) => (
+              <li key={k}>
+                <span className="bn">{i + 1}</span>
+                <span className="bd">{names[k]}</span>
+                <span />
+                <button type="button" className="mv" aria-label={`Move ${names[k]} up`} disabled={i === 0} onClick={() => moveSlot(k, -1)}>↑</button>
+                <button type="button" className="mv" aria-label={`Move ${names[k]} down`} disabled={i === shown.length - 1} onClick={() => moveSlot(k, 1)}>↓</button>
+              </li>
+            ))}
+          </ol>
+          {slotOrder.join() !== ctx.slotOrder.join() && <button type="button" className="btn sm ghost" style={{ marginTop: 6 }} onClick={() => setSlotOrder(ctx.slotOrder)}>Undo order change</button>}
+        </div>
+      )}
     </Modal>
   )
 }

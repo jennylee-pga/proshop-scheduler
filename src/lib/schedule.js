@@ -54,6 +54,18 @@ export function stationList(types) {
 }
 
 // Look up start, end and lunch for a shift label like "Open 3".
+// Shift times for a month: each slot takes the times saved for the latest month on or before it
+// (shift_times table), or its original times in shift_types when there are none.
+export function timesSource(changes, month) {
+  return [...new Set((changes || []).map((r) => r.from_month))].filter((m) => m <= month).sort().pop() || null
+}
+export function typesFor(types, changes, month) {
+  const src = month && timesSource(changes, month)
+  if (!src) return types
+  const rows = Object.fromEntries(changes.filter((r) => r.from_month === src).map((r) => [r.label, r]))
+  return types.map((t) => (rows[t.label] ? { ...t, start_time: rows[t.label].start_time, end_time: rows[t.label].end_time, lunch: rows[t.label].lunch } : t))
+}
+
 export function info(types, l) {
   const t = types.find((x) => x.label === l)
   if (t) return { label: l, kind: t.kind, start: t.start_time, end: t.end_time, lunch: t.lunch }

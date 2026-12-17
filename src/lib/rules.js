@@ -11,6 +11,41 @@ export const DEFAULT_BUSY_ORDER = [6, 5, 0, 4, 1, 2, 3] // Sat, Fri, Sun, Thu, M
 //   work_days = people work their "Always works" days (e.g. Shaw and Jenny on Fridays and Saturdays)
 export const DEFAULT_RULE_ORDER = ['cover', 'work_days']
 export const RULE_NAMES = { cover: 'Never both off (pair rules)', work_days: 'Always works days' }
+// Which shifts to keep when a day can't be fully staffed (managers change this in Preferences >
+// Which shifts to fill first). Top = filled first; shortages come from the bottom.
+export const MIN_OPENS = 4
+export const DEFAULT_SLOT_ORDER = ['close_min', 'mid_min', 'open_min', 'mid_extra', 'open_extra', 'close_extra']
+export const SLOT_NAMES = { close_min: '4 closers', mid_min: '1 mid', open_min: '4 opens', mid_extra: '2nd mid', open_extra: '5th open', close_extra: '5th closer' }
+// A saved order, cleaned up: the older single "extra" item becomes "extra opens" then "extra closes",
+// unknown items are dropped and missing ones are added at the end.
+export function slotOrderFrom(v) {
+  if (!Array.isArray(v)) return DEFAULT_SLOT_ORDER
+  const out = v.flatMap((k) => (k === 'extra' ? ['open_extra', 'close_extra'] : [k])).filter((k, i, a) => SLOT_NAMES[k] && a.indexOf(k) === i)
+  return [...out, ...DEFAULT_SLOT_ORDER.filter((k) => !out.includes(k))]
+}
+// The list's wording for the counts chosen in the Fill dialog (pattern = 7 weekdays of { open, mid, close }).
+// Items with nothing to fill are null. Adds the weekdays when only some days have that many.
+export function slotNames(pattern) {
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  const out = {}
+  const tiers = { close: [MIN_CLOSERS, 'closer', 'closers'], mid: [MIN_MIDS, 'mid', 'mids'], open: [MIN_OPENS, 'open', 'opens'] }
+  const nth = (n) => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th')
+  const which = (test) => { const d = DAYS.filter((_, i) => test(pattern[i] || {})); return d.length === 7 ? '' : ` (${d.join(', ')})` }
+  for (const [k, [base, one, many]] of Object.entries(tiers)) {
+    const counts = pattern.map((x) => (x || {})[k] || 0), hi = Math.max(0, ...counts)
+    const core = Math.min(base, hi)
+    out[`${k}_min`] = core ? `${core === 1 ? `1 ${one}` : `${core} ${many}`}${which((x) => (x[k] || 0) >= 1)}` : null
+    out[`${k}_extra`] = hi > base ? `${hi === base + 1 ? `${nth(base + 1)} ${one}` : `${nth(base + 1)}–${nth(hi)} ${many}`}${which((x) => (x[k] || 0) > base)}` : null
+  }
+  return out
+}
+// Which priority group the next shift of a kind falls in. idx = how many of that kind the day already has.
+export function slotGroup(k, idx) {
+  if (k === 'close') return idx < MIN_CLOSERS ? 'close_min' : 'close_extra'
+  if (k === 'mid') return idx < MIN_MIDS ? 'mid_min' : 'mid_extra'
+  if (k === 'open') return idx < MIN_OPENS ? 'open_min' : 'open_extra'
+  return 'open_extra'
+}
 const KIND_WORD = { open: 'opens', mid: 'mids', close: 'closes' }
 export const MAX_AT_LUNCH = 2
 export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
@@ -189,8 +224,9 @@ export function patternFrom(days) {
 // shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
 // opposite = pairs of names who must work opposite shifts on days they both work (one opens, the other
 // closes), e.g. [['Shaw', 'Jenny']]. They also aren't given mids, since a mid is neither.
-export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [], busyOrder = DEFAULT_BUSY_ORDER, context = [], ruleOrder = DEFAULT_RULE_ORDER }) {
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [], busyOrder = DEFAULT_BUSY_ORDER, context = [], ruleOrder = DEFAULT_RULE_ORDER, slotOrder = DEFAULT_SLOT_ORDER }) {
   const coverFirst = ruleOrder.indexOf('cover') < ruleOrder.indexOf('work_days')
+  const slotRank = (g) => { const i = slotOrder.indexOf(g); return i < 0 ? 99 : i }
   // context = days from the neighbouring month in the same Monday–Sunday weeks (e.g. Dec 28–31 when
   // filling January). They count toward the 5-day limit and the weekly open, but are never changed.
   const busyRank = (date) => { const i = busyOrder.indexOf(pd(date).getDay()); return i < 0 ? 7 : i }
@@ -297,7 +333,10 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     const need = pass === 0 ? [] : (pass === 1
       // Pass 1: the minimum closers, one mid, and the lead shifts (O1 opening, C10 closing procedure).
       ? [...new Set([...closes.slice(0, Math.min(want.close, MIN_CLOSERS)), ...mids.slice(0, Math.min(want.mid || 0, MIN_MIDS)), ...all.filter((l) => leadOf(types, l))])]
-      : [...closes.slice(0, want.close), ...mids.slice(0, want.mid || 0), ...opens.slice(0, want.open)]).filter((l) => !taken.has(l))
+      // Pass 2: everything else, in the managers' "Which shifts to fill first" order (e.g. 4 opens before a 2nd mid).
+      : [...closes.slice(0, want.close).map((l, i) => [l, slotGroup('close', i)]), ...mids.slice(0, want.mid || 0).map((l, i) => [l, slotGroup('mid', i)]),
+        ...opens.slice(0, want.open).map((l, i) => [l, slotGroup('open', i)])]
+        .map(([l, g], i) => [l, slotRank(g) * 100 + i]).sort((a, b) => a[1] - b[1]).map(([l]) => l)).filter((l) => !taken.has(l))
     // Pass 1 also makes sure one of each cover pair (Jeremy / Abelino) works, so their days off don't overlap.
     // Whoever has fewer days that week takes it, so their days off alternate.
     if (pass === 0) {
@@ -414,6 +453,45 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       }
     }
     if (!moved) break
+  }
+
+  // Shift-priority step: on a day that's still short, move someone from a lower-priority shift to an
+  // empty higher-priority one (e.g. the 2nd mid becomes the 4th open when "4 opens" is above "2nd mid").
+  // Only shifts this run filled in are moved, and only if the move breaks no rule.
+  for (const d0 of todo) {
+    for (let guard = 0; guard < 20; guard++) {
+      const row = cur[d0.date], sh = { ...(row.shifts || {}) }
+      const count = { open: 0, mid: 0, close: 0 }
+      for (const l of Object.values(sh)) if (working(l) && count[kind(l)] !== undefined) count[kind(l)]++
+      const wk = weekKey(row.date)
+      let move = null
+      const empties = (row.unfilled || []).filter((u) => types.some((t) => t.label === u) && !Object.values(sh).includes(u))
+        .sort((a, b) => slotRank(slotGroup(kind(a), count[kind(a)])) - slotRank(slotGroup(kind(b), count[kind(b)])))
+      for (const u of empties) {
+        if (move) break
+        const gain = slotRank(slotGroup(kind(u), count[kind(u)]))
+        const donors = Object.entries(sh).filter(([n, l]) => working(l) && kind(l) !== kind(u) && !leadOf(types, l) && placed.has(`${row.date}|${n}`))
+          .sort((a, b) => slotRank(slotGroup(kind(b[1]), count[kind(b[1])] - 1)) - slotRank(slotGroup(kind(a[1]), count[kind(a[1])] - 1)))
+        for (const [n, l] of donors) {
+          if (slotRank(slotGroup(kind(l), count[kind(l)] - 1)) <= gain) continue
+          const p = pool.find((q) => q.name === n)
+          if (!p || (sameOf[n] || []).some((m) => working(sh[m]))) continue
+          const without = { ...sh, [n]: 'OFF' }
+          if (!pairOk(p, u, without) || ruleBreaks(p, row.date, u, off, stationOf(types, row, u), types).length) continue
+          if (kind(l) === 'open') {
+            const wkDays2 = Object.values(cur).filter((x) => weekKey(x.date) === wk)
+            if (wkDays2.filter((x) => kind((x.shifts || {})[n]) === 'open').length <= 1) continue // keep their weekly open
+          }
+          move = [n, l, u]; break
+        }
+      }
+      if (!move) break
+      const [n, l, u] = move
+      cur[row.date] = { ...row, shifts: { ...sh, [n]: u }, unfilled: [...new Set([...(row.unfilled || []).filter((x) => x !== u), l])] }
+      const si = short.findIndex((s2) => s2.date === row.date && s2.label === u)
+      if (si >= 0) short.splice(si, 1, { date: row.date, label: l })
+      touchedDates.add(row.date)
+    }
   }
 
   // Weekly-open step: everyone who works a week gets at least one open in it. Someone with only
