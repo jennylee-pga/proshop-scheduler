@@ -102,6 +102,18 @@ create table if not exists public.day_requests (
 );
 create index if not exists day_requests_dates_idx on public.day_requests (start_date, end_date);
 
+-- Rules between two people, set by managers in the app (Preferences card > Pair rules).
+--   opposite = on days both work, one opens and the other closes
+--   cover    = never both off on the same day (except a day both always have off)
+create table if not exists public.pair_rules (
+  id         uuid primary key default gen_random_uuid(),
+  person_a   text not null,
+  person_b   text not null,
+  kind       text not null check (kind in ('opposite', 'cover')),
+  created_at timestamptz not null default now(),
+  unique (person_a, person_b, kind)
+);
+
 -- ---------- Who is signed in ----------
 
 create or replace function public.is_manager() returns boolean
@@ -126,6 +138,7 @@ alter table public.days        enable row level security;
 alter table public.requests    enable row level security;
 alter table public.months      enable row level security;
 alter table public.day_requests enable row level security;
+alter table public.pair_rules  enable row level security;
 
 -- The public can read staff names and roles, but never their emails.
 revoke select on public.staff from anon;
@@ -142,6 +155,9 @@ drop policy if exists types_write on public.shift_types;
 create policy types_write on public.shift_types for all to authenticated using (public.is_manager()) with check (public.is_manager());
 
 -- Schedule requests are managers-only (staff can't see them).
+drop policy if exists pairs_all on public.pair_rules;
+create policy pairs_all on public.pair_rules for all to authenticated using (public.is_manager()) with check (public.is_manager());
+
 drop policy if exists dayreq_all on public.day_requests;
 create policy dayreq_all on public.day_requests for all to authenticated using (public.is_manager()) with check (public.is_manager());
 

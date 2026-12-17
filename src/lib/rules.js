@@ -5,10 +5,16 @@ export const MIN_CLOSERS = 4
 const KIND_WORD = { open: 'opens', mid: 'mids', close: 'closes' }
 export const MAX_AT_LUNCH = 2
 export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
-// Pairs whose days off must not overlap: one of the two works every day, except a day both have off
-// every week (Jeremy and Abelino both have Sundays off). Fill draft only places people it's scheduling,
-// so for Shaw and Jenny this applies when they're switched on in the Fill dialog.
-export const COVER_PAIRS = [['Jeremy', 'Abelino'], ['Shaw', 'Jenny']]
+// Pair rules are set by managers in the app (pair_rules table). These are used until pairs.sql is run.
+//   cover    = never both off on the same day, except a day both always have off (e.g. Sundays)
+//   opposite = on days both work, one opens and the other closes
+export const DEFAULT_PAIRS = { cover: [['Jeremy', 'Abelino'], ['Shaw', 'Jenny']], opposite: [['Shaw', 'Jenny']] }
+export function pairsFrom(rows) {
+  if (!rows) return DEFAULT_PAIRS
+  const out = { cover: [], opposite: [] }
+  for (const r of rows) if (out[r.kind]) out[r.kind].push([r.person_a, r.person_b])
+  return out
+}
 
 // Short tag for a column header, e.g. "Opens · Sun off".
 export function ruleTag(p) {
@@ -68,7 +74,7 @@ export function ruleBreaks(p, date, label, off, st, types) {
 
 // Rule problems on one day, in the same shape as issues() in schedule.js:
 // personal rules, too few closers, and too many people at lunch at the same time.
-export function ruleIssues(d, byName, off, types) {
+export function ruleIssues(d, byName, off, types, pairs = DEFAULT_PAIRS) {
   if (d.closed || !hasShifts(d)) return []
   const out = Object.entries(d.shifts || {}).flatMap(([n, l]) =>
     ruleBreaks(byName[n], d.date, l, off, stationOf(types, d, l), types).map((msg) => ({ t: 'rule', msg: `${msg}, but is on ${l}`, who: [n] })))
@@ -82,11 +88,16 @@ export function ruleIssues(d, byName, off, types) {
       out.push({ t: 'workday', msg: `${n} always works ${DOWL[dow]}s, but is off`, who: [n] })
     }
   }
-  for (const [a, b] of COVER_PAIRS) {
+  for (const [a, b] of pairs.cover) {
     const pa = byName[a], pb = byName[b]
     if (!pa?.active || !pb?.active || !(a in d.shifts) || !(b in d.shifts)) continue
     const bothUsuallyOff = (pa.days_off || []).includes(dow) && (pb.days_off || []).includes(dow)
     if (!bothUsuallyOff && !working(d.shifts[a]) && !working(d.shifts[b])) out.push({ t: 'cover', msg: `${a} and ${b} are both off (one of them should work)`, who: [a, b] })
+  }
+  for (const [a, b] of pairs.opposite) {
+    const ka = kind(d.shifts[a]), kb = kind(d.shifts[b])
+    if (!byName[a]?.active || !byName[b]?.active || ka === 'off' || kb === 'off') continue
+    if (!((ka === 'open' && kb === 'close') || (ka === 'close' && kb === 'open'))) out.push({ t: 'opposite', msg: `${a} and ${b} should be on opposite shifts (one opens, one closes)`, who: [a, b] })
   }
   const closers = ls.filter(([, l]) => kind(l) === 'close').length
   if (closers < MIN_CLOSERS) out.push({ t: 'closers', msg: `Only ${closers} closer${closers === 1 ? '' : 's'} (need at least ${MIN_CLOSERS})` })
@@ -163,7 +174,7 @@ export function patternFrom(days) {
 // shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
 // opposite = pairs of names who must work opposite shifts on days they both work (one opens, the other
 // closes), e.g. [['Shaw', 'Jenny']]. They also aren't given mids, since a mid is neither.
-export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = [], cover = COVER_PAIRS }) {
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover }) {
   const partnerOf = {}
   for (const [a, b] of opposite) { partnerOf[a] = b; partnerOf[b] = a }
   const OPP = { open: 'close', close: 'open' }
@@ -353,7 +364,7 @@ export function isRequested(off, date, name, label) {
 }
 
 // Everyone's standing preferences in plain words, for the managers' Preferences card.
-export function prefPhrases(p, allStaff, types) {
+export function prefPhrases(p, allStaff, types, pairs = DEFAULT_PAIRS) {
   const days = (xs) => [...xs].sort().map((d) => DOW[d]).join(', ')
   const out = []
   if ((p.days_off || []).length) out.push(`Off ${days(p.days_off)}`)
@@ -367,12 +378,8 @@ export function prefPhrases(p, allStaff, types) {
     out.push(`Never ${leads.length ? leads.join(' or ') : 'a lead shift'}`)
   }
   if (p.equal_share === false) out.push('Scheduled by hand unless switched on in Fill')
-  for (const pair of COVER_PAIRS) if (pair.includes(p.name)) {
-    const mate = pair.find((n) => n !== p.name)
-    if (allStaff.some((s) => s.name === mate && s.active)) out.push(`Days off never overlap with ${mate}`)
-  }
-  const hand = allStaff.filter((s) => s.active && s.on_schedule && s.equal_share === false).map((s) => s.name)
-  if (hand.length === 2 && hand.includes(p.name)) out.push(`Opposite shift to ${hand.find((n) => n !== p.name)} when both work`)
+  for (const pair of pairs.cover) if (pair.includes(p.name)) out.push(`Never off the same day as ${pair.find((n) => n !== p.name)}`)
+  for (const pair of pairs.opposite) if (pair.includes(p.name)) out.push(`Opposite shift to ${pair.find((n) => n !== p.name)} when both work`)
   if (SHOW_STATIONS && (p.stations || []).length) out.push(`Stations: ${p.stations.join(', ')}`)
   return out
 }

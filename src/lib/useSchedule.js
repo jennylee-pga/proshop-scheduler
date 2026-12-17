@@ -14,6 +14,7 @@ export function useSchedule(email) {
   const [days, setDays] = useState(null)
   const [reqs, setReqs] = useState([])
   const [dayReqs, setDayReqs] = useState([])
+  const [pairRules, setPairRules] = useState(null) // null = not loaded (or table missing): use the built-in pairs
   const monthRef = useRef(null)
   monthRef.current = month
 
@@ -50,6 +51,8 @@ export function useSchedule(email) {
     if (email) {
       try { setDayReqs(await must(supabase.from('day_requests').select('*').order('start_date'))) }
       catch { /* table missing until schema.sql is re-run; carry on without it */ }
+      try { setPairRules(await must(supabase.from('pair_rules').select('*').order('created_at'))) }
+      catch { setPairRules(null) }
     }
     try {
       setReqs(await must(supabase.from('requests').select('*').order('created_at', { ascending: false }).limit(200)))
@@ -75,5 +78,5 @@ export function useSchedule(email) {
 
   const reload = useCallback(() => { loadBase(); loadDays(monthRef.current); loadReqs() }, [loadBase, loadDays, loadReqs])
 
-  return { ...base, month, setMonth, days, reqs, dayReqs, reload }
+  return { ...base, month, setMonth, days, reqs, dayReqs, pairRules, reload }
 }

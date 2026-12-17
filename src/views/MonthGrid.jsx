@@ -18,7 +18,7 @@ export default function MonthGrid({ ctx }) {
   const off = approvedOff(ctx.reqs, ctx.dayReqs)
   // Rules and fairness are for whoever builds the schedule, so only managers see them.
   const all = [
-    ...days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types) : [])].map((i) => ({ d, i }))),
+    ...days.flatMap((d) => [...issues(d), ...(isManager ? ruleIssues(d, byName, off, types, ctx.pairs) : [])].map((i) => ({ d, i }))),
     ...(isManager ? weekLimitIssues(days, gridStaff) : []),
     ...(isManager ? openWeekIssues(days, gridStaff.map((n) => byName[n]).filter(Boolean)) : []),
   ].sort((a, b) => a.d.date.localeCompare(b.d.date))
@@ -190,34 +190,90 @@ function PublishBar({ ctx }) {
   )
 }
 
-// Everyone's standing preferences and upcoming requests in one place, so they're easy to check
-// while building a month. Tap a name to change their preferences.
+// Everyone's standing preferences, pair rules and upcoming requests, kept out of the way until needed:
+// the card starts collapsed (and remembers if you open it), and each person is one line you tap to expand.
+const PREFS_KEY = 'proshop-prefs-open'
 function Preferences({ ctx }) {
   const T = todayIso()
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(PREFS_KEY) === '1' } catch { return false } })
+  const [busy, setBusy] = useState('')
   const what = { off: 'Off', open: 'Opens only', close: 'Closes only' }
   const when = (r) => (r.start_date === r.end_date ? fmt(r.start_date) : `${fmt(r.start_date)} – ${fmt(r.end_date)}`)
   const rows = ctx.allStaff.filter((s) => s.active && s.on_schedule).map((p) => ({
     p,
-    prefs: prefPhrases(p, ctx.allStaff, ctx.types),
+    prefs: prefPhrases(p, ctx.allStaff, ctx.types, ctx.pairs),
     reqs: (ctx.dayReqs || []).filter((r) => r.staff_name === p.name && r.end_date >= T),
   })).filter((x) => x.prefs.length || x.reqs.length)
+  const nReqs = rows.reduce((a, x) => a + x.reqs.length, 0)
+  const pairRows = ctx.pairRules || []
+  const pairGroups = {}
+  for (const r of pairRows) {
+    const k = [r.person_a, r.person_b].sort().join(' & ')
+    ;(pairGroups[k] = pairGroups[k] || []).push(r)
+  }
+  const label = { opposite: 'Opposite shifts', cover: 'Never both off' }
+  const toggle = (e) => { const v = e.currentTarget.open; setOpen(v); try { localStorage.setItem(PREFS_KEY, v ? '1' : '0') } catch { /* private mode */ } }
+  async function removeRule(r) {
+    setBusy(r.id)
+    try { await must(supabase.from('pair_rules').delete().eq('id', r.id)); ctx.toast('Pair rule removed'); ctx.reload() }
+    catch (e) { ctx.toast(e.message) } finally { setBusy('') }
+  }
   return (
-    <details className="card prefs" open>
-      <summary><h3 style={{ display: 'inline', margin: 0 }}>Preferences</h3> <span className="muted small">· {rows.length} {rows.length === 1 ? 'person' : 'people'} with rules or requests</span></summary>
-      {rows.length ? (
-        <ul className="preflist">
-          {rows.map(({ p, prefs, reqs }) => (
-            <li key={p.id || p.name}>
-              <button type="button" className="linkish pname" onClick={() => ctx.openStaff(p)}>{p.name}</button>
-              <div className="ptags">
-                {prefs.map((t) => <span key={t} className="ptag">{t}</span>)}
-                {reqs.map((r) => <span key={r.id} className="ptag asked">Asked: {what[r.kind]} {when(r)}</span>)}
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="muted">No preferences set yet. Tap a name under Staff to add some.</p>}
-      <p className="muted small" style={{ margin: '8px 0 0' }}>Tap a name to change their preferences. Add one-time requests on the Requests tab.</p>
+    <details className="card prefs" open={open} onToggle={toggle}>
+      <summary>
+        <h3 style={{ display: 'inline', margin: 0 }}>Preferences</h3>{' '}
+        <span className="muted small">· {rows.length} {rows.length === 1 ? 'person' : 'people'} with rules{nReqs ? ` · ${nReqs} upcoming request${nReqs > 1 ? 's' : ''}` : ''} · {Object.keys(pairGroups).length || (ctx.pairRules ? 0 : 2)} pair rule{Object.keys(pairGroups).length === 1 ? '' : 's'}</span>
+      </summary>
+
+      <div className="prefsec">
+        <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+          <b>Pair rules</b>
+          <button className="btn sm" type="button" onClick={ctx.openPair}>Add pair rule</button>
+        </div>
+        {!ctx.pairRules ? (
+          <p className="muted small" style={{ margin: '6px 0 0' }}>Using the built-in pairs (Jeremy & Abelino never both off; Shaw & Jenny never both off and on opposite shifts). Run <code>supabase/pairs.sql</code> once to manage them here.</p>
+        ) : Object.keys(pairGroups).length ? (
+          <ul className="pairlist">
+            {Object.entries(pairGroups).map(([k, rs]) => (
+              <li key={k}>
+                <span className="pname">{k}</span>
+                <span className="ptags">
+                  {rs.map((r) => (
+                    <span key={r.id} className="ptag">{label[r.kind]}
+                      <button type="button" className="x" aria-label={`Remove ${label[r.kind]} for ${k}`} disabled={busy === r.id} onClick={() => removeRule(r)}>×</button>
+                    </span>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted small" style={{ margin: '6px 0 0' }}>No pair rules yet.</p>}
+      </div>
+
+      <div className="prefsec">
+        <b>People</b> <span className="muted small">· tap a row to see everything, tap a name to change it</span>
+        {rows.length ? (
+          <div className="preflist">
+            {rows.map(({ p, prefs, reqs }) => {
+              const all = [...prefs, ...reqs.map((r) => `Asked: ${what[r.kind]} ${when(r)}`)]
+              return (
+                <details key={p.id || p.name} className="prow">
+                  <summary>
+                    <span className="pname">{p.name}</span>
+                    <span className="pfirst">{all.slice(0, 2).join(' · ')}{all.length > 2 && <span className="more-n"> +{all.length - 2} more</span>}</span>
+                  </summary>
+                  <div className="ptags">
+                    {prefs.map((t) => <span key={t} className="ptag">{t}</span>)}
+                    {reqs.map((r) => <span key={r.id} className="ptag asked">Asked: {what[r.kind]} {when(r)}</span>)}
+                    <button type="button" className="linkish small" onClick={() => ctx.openStaff(p)}>Change {p.name}'s preferences</button>
+                  </div>
+                </details>
+              )
+            })}
+          </div>
+        ) : <p className="muted small">No preferences set yet. Tap a name under Staff to add some.</p>}
+      </div>
+      <p className="muted small" style={{ margin: '8px 0 0' }}>One-time requests go on the Requests tab.</p>
     </details>
   )
 }

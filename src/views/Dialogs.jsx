@@ -299,9 +299,9 @@ export function FillDialog({ ctx, onClose }) {
       if (!pattern) throw new Error('Still loading')
       const redo = mode === 'redo'
       const start = redo ? clearForRegenerate({ days, staff: staffForFill, from: T }) : days
-      // Shaw and Jenny (the people scheduled by hand) work opposite shifts: one opens, the other closes.
-      const opposite = handPicked.length === 2 ? [handPicked.map((p) => p.name)] : []
-      const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo, opposite })
+      // Pair rules from the Preferences card: opposite shifts, and never both off.
+      const r = fillDraft({ days: start, staff: staffForFill, types, pattern, off: approvedOff(ctx.reqs, ctx.dayReqs), from: T, shuffle: redo,
+        opposite: ctx.pairs.opposite, cover: ctx.pairs.cover })
       // When starting over, every cleared day is saved, even one that ends up with nobody added.
       const byDate = Object.fromEntries(r.changed.map((d) => [d.date, d]))
       const rows = redo ? start.filter((d, i) => d !== days[i]).map((d) => byDate[d.date] || d) : r.changed
@@ -329,9 +329,9 @@ export function FillDialog({ ctx, onClose }) {
               <span>{p.name} <span className="muted small">{include.includes(p.name) ? '· Fill draft schedules them this time' : '· left as you scheduled them'}</span></span>
             </label>
           ))}
-          {handPicked.length === 2 && include.length > 0 && (
-            <span className="muted small">On days they both work, {handPicked[0].name} and {handPicked[1].name} get opposite shifts: one opens, the other closes.</span>
-          )}
+          {include.length > 0 && ctx.pairs.opposite.filter((pr) => pr.some((n) => include.includes(n))).map(([a, b]) => (
+            <span key={a + b} className="muted small">On days they both work, {a} and {b} get opposite shifts: one opens, the other closes.</span>
+          ))}
         </div>
       )}
       {mode === 'redo' && (
@@ -411,6 +411,39 @@ export function DayRequestDialog({ ctx, onClose }) {
       </div>
       <p className="muted small" style={{ margin: 0 }}>Leave "To" empty for a single day. For a week off, pick the first and last day.</p>
       <label className="f">Note (optional)<input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Family trip" /></label>
+    </Modal>
+  )
+}
+
+// A manager adds a rule between two people: opposite shifts, and/or never both off.
+export function PairDialog({ ctx, onClose }) {
+  const [a, setA] = useState('')
+  const [b, setB] = useState('')
+  const [opp, setOpp] = useState(true)
+  const [cover, setCover] = useState(true)
+  const names = ctx.gridStaff
+  return (
+    <Modal title="Add a pair rule" submitLabel="Add rule" onClose={onClose} onSubmit={async () => {
+      if (!a || !b) throw new Error('Pick two people')
+      if (a === b) throw new Error('Pick two different people')
+      if (!opp && !cover) throw new Error('Tick at least one rule')
+      if (!ctx.pairRules) throw new Error('Run supabase/pairs.sql (after schema.sql) once before adding pair rules')
+      const rows = [opp && 'opposite', cover && 'cover'].filter(Boolean)
+        .filter((k) => !ctx.pairRules.some((r) => r.kind === k && [r.person_a, r.person_b].sort().join() === [a, b].sort().join()))
+        .map((k) => ({ person_a: a, person_b: b, kind: k }))
+      if (rows.length) await must(supabase.from('pair_rules').insert(rows))
+      ctx.toast(rows.length ? 'Pair rule added. Fill draft will follow it.' : 'That rule is already set'); ctx.reload()
+    }}>
+      <div className="row-flex">
+        <label className="f" style={{ flex: 1 }}>Person
+          <select value={a} onChange={(e) => setA(e.target.value)}><option value="">Choose…</option>{names.map((n) => <option key={n}>{n}</option>)}</select>
+        </label>
+        <label className="f" style={{ flex: 1 }}>and
+          <select value={b} onChange={(e) => setB(e.target.value)}><option value="">Choose…</option>{names.filter((n) => n !== a).map((n) => <option key={n}>{n}</option>)}</select>
+        </label>
+      </div>
+      <label className="check"><input type="checkbox" checked={opp} onChange={(e) => setOpp(e.target.checked)} /> Opposite shifts: on days both work, one opens and the other closes</label>
+      <label className="check"><input type="checkbox" checked={cover} onChange={(e) => setCover(e.target.checked)} /> Never both off on the same day (except a day both always have off)</label>
     </Modal>
   )
 }
