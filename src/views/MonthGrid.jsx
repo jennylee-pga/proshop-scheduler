@@ -149,7 +149,11 @@ export default function MonthGrid({ ctx }) {
                         </td>
                       )
                     })}
-                  <td className="evs">{(d.events || []).join(', ')}</td>
+                  <td className={`evs${isManager ? ' edit' : ''}`}>
+                    {isManager
+                      ? <button type="button" className="evbtn" title="Add or change events" onClick={() => ctx.openDay(d.date)}>{(d.events || []).join(', ') || <span className="evadd">+ Event</span>}</button>
+                      : (d.events || []).join(', ')}
+                  </td>
                 </tr>
                 )}
                 {wk && <CountRow label="Week" t={wk} fair={fair} gridStaff={gridStaff} />}

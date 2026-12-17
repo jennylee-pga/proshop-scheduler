@@ -117,22 +117,64 @@ export function CellDialog({ ctx, date, name, onClose }) {
 
 export function DayDialog({ ctx, date, onClose }) {
   const d = ctx.days.find((x) => x.date === date) || {}
-  const [ev, setEv] = useState((d.events || []).join('\n'))
+  const [events, setEvents] = useState(d.events || [])
+  const [draft, setDraft] = useState('')
   const [banner, setBanner] = useState(d.banner || '')
   const [closed, setClosed] = useState(!!d.closed)
   const [unf, setUnf] = useState((d.unfilled || []).join(', '))
+  const [repeat, setRepeat] = useState(false)
+  const dow = new Date(date + 'T12:00').getDay()
+  // Other days this month on the same weekday, from this day on (for "every Monday").
+  const sameDays = ctx.days.filter((x) => x.date > date && new Date(x.date + 'T12:00').getDay() === dow && !x.closed)
+  // Event names used before (this month and the neighbouring days), to pick from.
+  const known = [...new Set([...ctx.days, ...(ctx.edgeDays || [])].flatMap((x) => x.events || []))].sort()
+  const add = () => {
+    const v = draft.trim()
+    if (!v) return
+    if (!events.some((e) => e.toLowerCase() === v.toLowerCase())) setEvents((x) => [...x, v])
+    setDraft('')
+  }
+  const added = events.filter((e) => !(d.events || []).includes(e))
   return (
     <Modal title={`Edit ${fmt(date, true)}`} onClose={onClose} onSubmit={async () => {
+      const list = draft.trim() && !events.includes(draft.trim()) ? [...events, draft.trim()] : events
       await must(supabase.from('days').update({
-        events: ev.split('\n').map((s) => s.trim()).filter(Boolean),
+        events: list,
         banner: banner.trim(),
         closed,
         unfilled: unf.split(',').map((s) => s.trim()).filter(Boolean),
         updated_at: new Date().toISOString(),
       }).eq('date', date))
-      ctx.toast('Day updated'); ctx.reload()
+      const newOnes = list.filter((e) => !(d.events || []).includes(e))
+      if (repeat && newOnes.length && sameDays.length) {
+        await must(supabase.from('days').upsert(sameDays.map((x) => ({
+          date: x.date, month: x.month, shifts: x.shifts,
+          events: [...(x.events || []), ...newOnes.filter((e) => !(x.events || []).includes(e))],
+          updated_at: new Date().toISOString(),
+        }))))
+      }
+      ctx.toast(repeat && newOnes.length && sameDays.length ? `Saved. Also added to ${sameDays.length} more ${DOWL[dow]}${sameDays.length > 1 ? 's' : ''}.` : 'Day updated'); ctx.reload()
     }}>
-      <label className="f">Events (one per line)<textarea rows={3} value={ev} onChange={(e) => setEv(e.target.value)} /></label>
+      <div className="f">
+        <span style={{ fontWeight: 600, fontSize: 15 }}>Events</span>
+        {events.length > 0 ? (
+          <div className="evlist">
+            {events.map((e) => (
+              <span key={e} className="evchip">{e}<button type="button" aria-label={`Remove ${e}`} onClick={() => setEvents((x) => x.filter((y) => y !== e))}>×</button></span>
+            ))}
+          </div>
+        ) : <span className="muted small">No events yet.</span>}
+        <div className="row-flex" style={{ gap: 8 }}>
+          <input style={{ flex: 1 }} value={draft} list="known-events" placeholder="e.g. Ladies Ball Toss" aria-label="New event name"
+            onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }} />
+          <button type="button" className="btn sm" onClick={add} disabled={!draft.trim()}>Add</button>
+        </div>
+        <datalist id="known-events">{known.map((e) => <option key={e} value={e} />)}</datalist>
+        {sameDays.length > 0 && (added.length > 0 || draft.trim()) && (
+          <label className="check"><input type="checkbox" checked={repeat} onChange={(e) => setRepeat(e.target.checked)} />
+            Also add {[...added, ...(draft.trim() && !events.includes(draft.trim()) ? [draft.trim()] : [])].map((e) => `“${e}”`).join(', ')} to every {DOWL[dow]} after this in {monthName(d.month || ctx.month)} ({sameDays.length} more)</label>
+        )}
+      </div>
       <label className="f">Banner (e.g. tournament name)<input value={banner} onChange={(e) => setBanner(e.target.value)} /></label>
       <label className="check"><input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} /> Course closed this day</label>
       <label className="f">Shifts needing cover (comma separated)<input value={unf} onChange={(e) => setUnf(e.target.value)} placeholder="e.g. Open 3" /></label>
