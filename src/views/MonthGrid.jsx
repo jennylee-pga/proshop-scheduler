@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, clock, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { MAX_DAYS_PER_WEEK, weekKey, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
+import { RULE_NAMES, MAX_DAYS_PER_WEEK, weekKey, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -272,6 +272,7 @@ function Preferences({ ctx }) {
         ) : <p className="muted small" style={{ margin: '6px 0 0' }}>No pair rules yet.</p>}
       </div>
 
+      <RuleOrder ctx={ctx} />
       <BusyDays ctx={ctx} />
 
       <div className="prefsec">
@@ -299,6 +300,51 @@ function Preferences({ ctx }) {
       </div>
       <p className="muted small" style={{ margin: '8px 0 0' }}>One-time requests go on the Requests tab.</p>
     </details>
+  )
+}
+
+// Which rule wins when Fill draft can't meet both (e.g. Shaw and Jenny's 5 days run out before
+// Sunday: keep one of them on Sunday, or keep them both on Friday and Saturday).
+function RuleOrder({ ctx }) {
+  const [order, setOrder] = useState(ctx.ruleOrder)
+  const [busy, setBusy] = useState(false)
+  const saved = ctx.ruleOrder.join()
+  useEffect(() => { setOrder(ctx.ruleOrder) }, [saved]) // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = order.join() !== saved
+  const explain = {
+    cover: 'A pair like Shaw & Jenny always has one of them working, even if one misses an always-works day',
+    work_days: 'People always get their always-works days (like Fri/Sat), even if that leaves a day with both of a pair off',
+  }
+  const move = (i, by) => setOrder((o) => { const j = i + by; if (j < 0 || j >= o.length) return o; const n = [...o]; [n[i], n[j]] = [n[j], n[i]]; return n })
+  async function save() {
+    setBusy(true)
+    try {
+      await must(supabase.from('settings').upsert({ key: 'rule_order', value: order, updated_at: new Date().toISOString() }))
+      ctx.toast('Saved. Fill draft will follow this order.'); ctx.reload()
+    } catch (e) { ctx.toast(ctx.settings === null ? 'Re-run supabase/schema.sql first, then try again.' : e.message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="prefsec">
+      <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+        <b>When rules clash</b>
+        {changed && <div className="row-flex">
+          <button className="btn sm ghost" type="button" onClick={() => setOrder(ctx.ruleOrder)}>Undo</button>
+          <button className="btn sm pri" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save order'}</button>
+        </div>}
+      </div>
+      <p className="muted small" style={{ margin: '4px 0 6px' }}>When Fill draft can't follow both, the rule at the top wins.</p>
+      <ol className="busylist rulelist">
+        {order.map((k, i) => (
+          <li key={k}>
+            <span className="bn">{i + 1}</span>
+            <span className="bd">{RULE_NAMES[k]}<span className="muted small" style={{ display: 'block', fontWeight: 400 }}>{explain[k]}</span></span>
+            <span />
+            <button type="button" className="mv" aria-label={`Move ${RULE_NAMES[k]} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button type="button" className="mv" aria-label={`Move ${RULE_NAMES[k]} down`} disabled={i === order.length - 1} onClick={() => move(i, 1)}>↓</button>
+          </li>
+        ))}
+      </ol>
+    </div>
   )
 }
 

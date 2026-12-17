@@ -7,7 +7,7 @@ import MyShifts from './views/MyShifts.jsx'
 import DayView from './views/DayView.jsx'
 import MonthGrid from './views/MonthGrid.jsx'
 import Requests from './views/Requests.jsx'
-import { DEFAULT_BUSY_ORDER, pairsFrom } from './lib/rules.js'
+import { DEFAULT_BUSY_ORDER, DEFAULT_RULE_ORDER, RULE_NAMES, pairsFrom } from './lib/rules.js'
 import { RequestDialog, CellDialog, DayDialog, StaffDialog, FillDialog, DayRequestDialog, PairDialog } from './views/Dialogs.jsx'
 
 const VIEWS = ['mine', 'day', 'month', 'requests']
@@ -105,6 +105,8 @@ function Schedule({ email, onSignIn }) {
     pairs: pairsFrom(data.pairRules),
     settings: data.settings, // null before schema.sql adds the settings table
     busyOrder: Array.isArray(data.settings?.busy_order) && data.settings.busy_order.length === 7 ? data.settings.busy_order : DEFAULT_BUSY_ORDER,
+    ruleOrder: Array.isArray(data.settings?.rule_order) && DEFAULT_RULE_ORDER.every((k) => data.settings.rule_order.includes(k)) && data.settings.rule_order.every((k) => RULE_NAMES[k])
+      ? data.settings.rule_order : DEFAULT_RULE_ORDER,
     cur, setCur,
     go,
     toast: setToastMsg,

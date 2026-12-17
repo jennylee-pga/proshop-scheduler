@@ -6,6 +6,11 @@ export const MIN_MIDS = 1 // when a day calls for mids, it always gets at least 
 // Weekdays from busiest to quietest (0 = Sunday). Shortages come from the quietest days first.
 // Managers change this in the app (Preferences > Busiest days).
 export const DEFAULT_BUSY_ORDER = [6, 5, 0, 4, 1, 2, 3] // Sat, Fri, Sun, Thu, Mon, Tue, Wed
+// Which rule wins when two can't both be met (managers change this in Preferences > When rules clash).
+//   cover     = a pair is never both off the same day (pair rule "Never both off")
+//   work_days = people work their "Always works" days (e.g. Shaw and Jenny on Fridays and Saturdays)
+export const DEFAULT_RULE_ORDER = ['cover', 'work_days']
+export const RULE_NAMES = { cover: 'Never both off (pair rules)', work_days: 'Always works days' }
 const KIND_WORD = { open: 'opens', mid: 'mids', close: 'closes' }
 export const MAX_AT_LUNCH = 2
 export const MAX_DAYS_PER_WEEK = 5 // nobody works more than 5 days in a Monday–Sunday week
@@ -184,7 +189,8 @@ export function patternFrom(days) {
 // shuffle = break ties in a random order, so each regenerate gives a different (still fair) schedule.
 // opposite = pairs of names who must work opposite shifts on days they both work (one opens, the other
 // closes), e.g. [['Shaw', 'Jenny']]. They also aren't given mids, since a mid is neither.
-export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [], busyOrder = DEFAULT_BUSY_ORDER, context = [] }) {
+export function fillDraft({ days, staff, types, pattern, off, from, shuffle = false, opposite = DEFAULT_PAIRS.opposite, cover = DEFAULT_PAIRS.cover, same = [], busyOrder = DEFAULT_BUSY_ORDER, context = [], ruleOrder = DEFAULT_RULE_ORDER }) {
+  const coverFirst = ruleOrder.indexOf('cover') < ruleOrder.indexOf('work_days')
   // context = days from the neighbouring month in the same Monday–Sunday weeks (e.g. Dec 28–31 when
   // filling January). They count toward the 5-day limit and the weekly open, but are never changed.
   const busyRank = (date) => { const i = busyOrder.indexOf(pd(date).getDay()); return i < 0 ? 7 : i }
@@ -237,6 +243,28 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
   let filled = 0
 
   const todo = days.filter((d) => !d.closed && hasShifts(d) && d.date >= from)
+
+  // Can `name` take another day on `date` and still leave their "never both off" pairs enough days that
+  // week to cover every other day? A day needs cover unless both always have it off.
+  const coverRoom = (name, date, todayShifts) => {
+    const wk = weekKey(date)
+    for (const [a2, b2] of cover) {
+      if (a2 !== name && b2 !== name) continue
+      const mate = a2 === name ? b2 : a2
+      const sh = (x) => (x.date === date ? todayShifts : x.shifts || {})
+      const wkDays = Object.values(cur).filter((x) => weekKey(x.date) === wk && !x.closed && hasShifts(x))
+      const needsCover = (x) => {
+        const dw = pd(x.date).getDay()
+        return !((loose[name]?.days_off || []).includes(dw) && (loose[mate]?.days_off || []).includes(dw))
+      }
+      const coveredToday = working(todayShifts[mate])
+      if (!coveredToday) continue // taking this day covers it, so it can only help
+      const open = wkDays.filter((x) => x.date !== date && needsCover(x) && !working(sh(x)[name]) && !working(sh(x)[mate])).length
+      const left = (n) => (pool.some((q) => q.name === n) ? Math.max(0, MAX_DAYS_PER_WEEK - (week[wk + n] || 0)) : 0)
+      if (left(name) - 1 + left(mate) < open) return false
+    }
+    return true
+  }
   // Within each week, fill the hardest-to-staff days first (e.g. Sundays, when the opens-only
   // people are off), so the people with fewer available days aren't crowded out by the end of the week.
   const room = (d) => {
@@ -277,6 +305,9 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
         .sort((a, b) => rank[a.name] - rank[b.name])
       if (pd(d.date).getDate() % 2) due.reverse() // alternate who picks first, so opens and closes trade off
       for (const p of due) {
+        // When "never both off" comes first, skip an always-works day if taking it would leave the
+        // pair too few days that week to cover every other day (5-day limit, including the other month).
+        if (coverFirst && !coverRoom(p.name, d.date, shifts)) continue
         const l = all.find((x) => !taken.has(x) && pairOk(p, x, shifts) && !ruleBreaks(p, d.date, x, off, stationOf(types, d, x), types).length)
         if (!l) continue // e.g. they asked for the day off
         shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk, l); filled++; touched = true

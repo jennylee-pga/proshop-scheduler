@@ -1,6 +1,6 @@
 // Builds the printable Excel version of a month: dates down the side, staff across the top,
 // events on the right, shift times and lunch order underneath. Landscape, one page wide.
-import { isRequested } from './rules.js'
+import { isRequested, weekKey } from './rules.js'
 import { DOW, MON, byDay, code, hasShifts, info, kind, monthName, pd, stationList, stationOf, working } from './schedule.js'
 
 const C = {
@@ -23,7 +23,8 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
   const ws = wb.addWorksheet(monthName(month), {
     views: [{ state: 'frozen', xSplit: 2, ySplit: 3, showGridLines: false }],
     pageSetup: {
-      paperSize: 1, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      // One page wide and one page tall: the whole month prints on a single sheet.
+      paperSize: 1, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1,
       horizontalCentered: true, printTitlesRow: '3:3',
       margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
     },
@@ -52,13 +53,25 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
   head.height = 22
 
   let r = 4
-  for (const d of days) {
+  days.forEach((d, di) => {
+    // A shaded band row before each week, labelled with its dates (e.g. "28 DEC – 3 JAN"). Shading
+    // shows in every spreadsheet app, including Numbers, which doesn't always show thick borders.
+    if (di === 0 || weekKey(d.date) !== weekKey(days[di - 1].date)) {
+      const a = pd(weekKey(d.date)), b = pd(weekKey(d.date)); b.setDate(b.getDate() + 6)
+      const f = (x) => `${x.getDate()} ${MON[x.getMonth()].slice(0, 3).toUpperCase()}`
+      ws.mergeCells(r, 1, r, nCols)
+      Object.assign(ws.getCell(r, 1), {
+        value: `${f(a)} – ${f(b)}`, fill: fill('FF1D3461'),
+        font: { bold: true, size: 9, color: { argb: 'FFFFFFFF' } }, alignment: { horizontal: 'left', vertical: 'middle', indent: 1 },
+      })
+      ws.getRow(r).height = 14
+      r++
+    }
     const dd = pd(d.date), dow = dd.getDay(), weekend = dow === 0 || dow === 6
     const row = ws.getRow(r)
-    row.height = 20
+    row.height = 18
     const base = (cell, extra = {}) => Object.assign(cell, {
-      // A thick navy line under each Sunday separates the weeks.
-      border: { ...box, ...(dow === 0 ? { bottom: { style: 'thick', color: { argb: 'FF1D3461' } } } : {}) },
+      border: box,
       alignment: { horizontal: 'center', vertical: 'middle' }, font: { size: 11, color: { argb: C.ink } },
       ...(weekend ? { fill: fill(C.weekend) } : {}), ...extra,
     })
@@ -79,9 +92,9 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off }) {
     }
     const ev = [...(d.events || []), ...((d.unfilled || []).length ? [`Needs cover: ${d.unfilled.join(', ')}`] : [])].join(' · ')
     base(row.getCell(nCols), { value: ev, alignment: { horizontal: 'left', vertical: 'middle', wrapText: true }, font: { size: 10, color: { argb: C.ink } } })
-    if (ev.length > 34) row.height = 30
+    if (ev.length > 34) row.height = 28
     r++
-  }
+  })
 
   // Black border around cells that came from a request (as in the app). Neighbouring cells get the same
   // thick edge on their shared side, so the box shows in Excel, Numbers and Google Sheets alike.
