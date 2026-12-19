@@ -233,14 +233,22 @@ export function StaffDialog({ ctx, person, onClose }) {
     return out
   })
   const toggleWork = (d) => setWorkDays((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d].sort()))
+  // A set mix of shifts each week (e.g. 3 opens, 1 mid, 1 close), with the days they close on.
+  const [mixOn, setMixOn] = useState(!!person?.week_mix)
+  const [mix, setMix] = useState({ open: 3, mid: 1, close: 1, close_days: [], close_pref: [], ...(person?.week_mix || {}) })
+  const setMixN = (k, v) => setMix((m) => ({ ...m, [k]: Math.max(0, Math.min(5, +v || 0)) }))
+  const toggleMixDay = (key, d) => setMix((m) => ({ ...m, [key]: (m[key] || []).includes(d) ? m[key].filter((y) => y !== d) : [...(m[key] || []), d] }))
   const self = person && person.id === ctx.me.id
 
   return (
     <Modal title={isNew ? 'Add a person' : person.name} onClose={onClose} onSubmit={async () => {
       const mail = email.trim().toLowerCase()
+      if (mixOn && mix.open + mix.mid + mix.close > 5) throw new Error('A week can have at most 5 shifts')
+      if (mixOn && mix.close > 0 && (mix.close_days || []).length && !(mix.close_days || []).some((d) => !daysOff.includes(d))) throw new Error('Pick at least one close day they work')
       if (role === 'manager' && !mail) throw new Error('Managers need a sign-in email')
       const row = { email: role === 'manager' ? mail : null, role, on_schedule: onSchedule, active,
-        days_off: daysOff, work_days: workDays, no_shifts: noShifts, shift_kind: shiftKind, equal_share: equalShare, stations: okStations, can_lead: canLead }
+        days_off: daysOff, work_days: workDays, no_shifts: noShifts,
+        ...(mixOn || person?.week_mix ? { week_mix: mixOn ? mix : null } : {}), shift_kind: shiftKind, equal_share: equalShare, stations: okStations, can_lead: canLead }
       if (isNew) {
         if (!name.trim()) throw new Error('Enter a name')
         const maxSort = Math.max(0, ...ctx.staff.map((s) => s.sort || 0))
@@ -306,6 +314,29 @@ export function StaffDialog({ ctx, person, onClose }) {
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="f" role="group" aria-label="Shifts each week">
+          <label className="check"><input type="checkbox" checked={mixOn} onChange={(e) => setMixOn(e.target.checked)} /> <span><b>Set shifts each week</b> <span className="muted small">(e.g. 3 opens, 1 mid, 1 close)</span></span></label>
+          {mixOn && <>
+            <div className="row-flex" style={{ gap: 10 }}>
+              {[['open', 'Opens'], ['mid', 'Mids'], ['close', 'Closes']].map(([k, t]) => (
+                <label key={k} className="small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{t}
+                  <input type="number" min={0} max={5} style={{ width: 56 }} value={mix[k]} onChange={(e) => setMixN(k, e.target.value)} aria-label={`${t} each week`} /></label>
+              ))}
+              <span className="muted small">= {mix.open + mix.mid + mix.close} days a week</span>
+            </div>
+            {mix.close > 0 && <>
+              <span className="small" style={{ fontWeight: 600 }}>Closes only on <span className="muted" style={{ fontWeight: 400 }}>(none ticked = any day)</span></span>
+              <div className="days-pick">
+                {DOW.map((d, i) => <label key={d} className={daysOff.includes(i) ? 'dim' : ''}><input type="checkbox" checked={(mix.close_days || []).includes(i)} disabled={daysOff.includes(i)} onChange={() => toggleMixDay('close_days', i)} aria-label={`Can close ${DOWL[i]}`} />{d}</label>)}
+              </div>
+              <span className="small" style={{ fontWeight: 600 }}>Would rather close on</span>
+              <div className="days-pick">
+                {DOW.map((d, i) => <label key={d}><input type="checkbox" checked={(mix.close_pref || []).includes(i)} disabled={daysOff.includes(i) || ((mix.close_days || []).length > 0 && !(mix.close_days || []).includes(i))} onChange={() => toggleMixDay('close_pref', i)} aria-label={`Prefers to close ${DOWL[i]}`} />{d}</label>)}
+              </div>
+            </>}
+            <p className="muted small" style={{ margin: 0 }}>Fill draft gives them exactly this each Monday–Sunday week (counting days already scheduled, including the other month's), and the fix list flags a week that doesn't match.</p>
+          </>}
         </div>
         <label className="check"><input type="checkbox" checked={canLead} onChange={(e) => setCanLead(e.target.checked)} /> Can run the opening or closing procedure (Open 1 / Close 10)</label>
         {allStations.length > 0 && (

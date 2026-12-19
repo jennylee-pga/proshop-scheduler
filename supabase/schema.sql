@@ -326,3 +326,9 @@ create policy shift_times_write on public.shift_times for all to authenticated u
 -- Event leads: who leads each event on a day (Month grid > tap the Events cell). Shown in red.
 -- { "Ladies Ball Toss": "Abbie" }. Safe to re-run.
 alter table public.days add column if not exists event_leads jsonb not null default '{}'::jsonb;
+
+-- A set mix of shifts each week for some people (Staff dialog > Shifts each week).
+-- week_mix = { "open": 3, "mid": 1, "close": 1, "close_days": [2, 3, 1], "close_pref": [2, 3] }
+--   close_days = the only weekdays they close on (0 = Sunday; empty = any day); close_pref = the ones they'd rather.
+-- Safe to re-run.
+alter table public.staff add column if not exists week_mix jsonb;

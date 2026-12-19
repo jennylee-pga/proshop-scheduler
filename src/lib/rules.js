@@ -64,7 +64,11 @@ function dayShiftPhrase(p, d) {
 export function weeklyItems(p) {
   const out = []
   const ns = p.no_shifts || {}, wd = p.work_days || []
-  if (p.shift_kind && p.shift_kind !== 'any') {
+  if (mixOf(p)) {
+    const m = mixOf(p), c = closeDaysText(m)
+    out.push({ key: 'mix', text: `Each week: ${mixText(m)}${c ? `; ${c}` : ''}`, patch: { week_mix: null } })
+  }
+  if (p.shift_kind && p.shift_kind !== 'any' && !(mixOf(p) && p.shift_kind === 'prefer_open')) {
     out.push({ key: 'kind', text: { open: 'Opens only, every day', close: 'Closes only, every day', prefer_open: 'Opens preferred (closes only when needed)' }[p.shift_kind] || p.shift_kind, patch: { shift_kind: 'any' } })
   }
   for (const d of [...(p.days_off || [])].sort()) out.push({ key: `off${d}`, d, text: `Off every ${DOWL[d]}`, patch: { days_off: (p.days_off || []).filter((x) => x !== d) } })
@@ -100,7 +104,8 @@ export function ruleTag(p) {
   const t = []
   if (p.shift_kind === 'open') t.push('Opens')
   if (p.shift_kind === 'close') t.push('Closes')
-  if (p.shift_kind === 'prefer_open') t.push('Opens*')
+  if (mixOf(p)) { const m = mixOf(p); t.push(`${m.open}O/${m.mid}M/${m.close}C a wk`) }
+  else if (p.shift_kind === 'prefer_open') t.push('Opens*')
   if (p.can_lead === false) t.push('No O1/C10')
   for (const [d, ks] of Object.entries(p.no_shifts || {})) {
     if (!ks.length) continue
@@ -131,6 +136,25 @@ export function approvedOff(reqs, dayReqs) {
   return off
 }
 
+// A person's set mix of shifts each Monday–Sunday week, e.g. Jeremy: 3 opens, 1 mid, 1 close.
+// staff.week_mix = { open: 3, mid: 1, close: 1, close_days: [2, 3, 1], close_pref: [2, 3] }
+// close_days = the only weekdays they close on (empty = any); close_pref = the ones they'd rather.
+export function mixOf(p) {
+  const m = p?.week_mix
+  if (!m || typeof m !== 'object') return null
+  const n = (x) => Math.max(0, Math.min(7, +x || 0))
+  const out = { open: n(m.open), mid: n(m.mid), close: n(m.close), close_days: Array.isArray(m.close_days) ? m.close_days.map(Number) : [], close_pref: Array.isArray(m.close_pref) ? m.close_pref.map(Number) : [] }
+  return out.open + out.mid + out.close > 0 ? out : null
+}
+export const mixText = (m) => [m.open && `${m.open} open${m.open > 1 ? 's' : ''}`, m.mid && `${m.mid} mid${m.mid > 1 ? 's' : ''}`, m.close && `${m.close} close${m.close > 1 ? 's' : ''}`].filter(Boolean).join(', ')
+function closeDaysText(m) {
+  if (!m.close_days.length && !m.close_pref.length) return ''
+  const pref = m.close_pref.filter((d) => !m.close_days.length || m.close_days.includes(d))
+  const others = m.close_days.filter((d) => !pref.includes(d))
+  const names = (xs) => xs.map((d) => DOW[d]).join(' or ')
+  return pref.length ? `closes ${names(pref)}${others.length ? ` (${names(others)} if needed)` : ''}` : `closes ${names(others)} only`
+}
+
 // Reasons a person shouldn't work this label on this day. Empty array = fine.
 // st = the shift's stations that day ({ am, pm }), to check people limited to certain stations.
 // types = shift types, to check lead shifts (Open 1 runs opening, Close 10 runs closing).
@@ -147,6 +171,8 @@ export function ruleBreaks(p, date, label, off, st, types) {
   if (off?.has(`${date}|${p.name}`)) out.push(`${p.name} asked for this day off`)
   const want = off?.want?.get(`${date}|${p.name}`)
   if (want && working(label) && kind(label) !== want) out.push(`${p.name} asked for ${want === 'open' ? 'an open' : 'a close'} this day`)
+  const mx = mixOf(p)
+  if (mx && kind(label) === 'close' && mx.close_days.length && !mx.close_days.includes(dow)) out.push(`${p.name} only closes on ${mx.close_days.map((d) => DOWL[d] + 's').join(' or ')}`)
   const lead = leadOf(types, label)
   if (lead && p.can_lead === false) out.push(`${p.name} doesn't run the ${lead.toLowerCase()} (${label})`)
   const ok = p.stations || []
@@ -353,6 +379,75 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
 
   // Two passes: first give every day its minimum closers and its lead shifts, then fill everything else. If there aren't
   // enough people (e.g. everyone already has 5 days that week), the shortage falls on opens and mids, not closers.
+  // Weekly mix (e.g. Jeremy and Abelino: 3 opens, 1 mid, 1 close each week, closing on their close days,
+  // preferred days first). Each such person's week is planned up front and placed in pass 0; later steps
+  // don't move those shifts. Shifts they already have that week (incl. the other month's days) count.
+  const plan = new Map() // "date|name" -> 'open' | 'mid' | 'close'
+  const locked = new Set() // "date|name" placed from the plan
+  const mixPeople = pool.filter((p) => mixOf(loose[p.name]))
+  if (mixPeople.length) {
+    const kindLabel = { open: opens.find((l) => !leadOf(types, l)) || opens[0], mid: mids[0], close: closes.find((l) => !leadOf(types, l)) || closes[0] }
+    const wkDays = {}
+    for (const d of [...ctxDays, ...days]) (wkDays[weekKey(d.date)] = wkDays[weekKey(d.date)] || []).push(d)
+    Object.keys(wkDays).sort().forEach((wk, wi) => {
+      const wd = wkDays[wk].sort((a, b) => a.date.localeCompare(b.date))
+      const fillable = (x) => x.date >= from && !ctxDates.has(x.date) && !x.closed && hasShifts(x)
+      if (!wd.some(fillable)) return
+      const can = (p, x, k) => !!kindLabel[k] && !ruleBreaks(loose[p.name], x.date, kindLabel[k], off, null, types).length
+      const free = (p) => wd.filter((x) => fillable(x) && !working((x.shifts || {})[p.name]) && ['open', 'mid', 'close'].some((k) => can(p, x, k)))
+      const planned = {}
+      for (const p of [...mixPeople].sort((a, b) => free(a).length - free(b).length || rank[a.name] - rank[b.name])) {
+        const lp = loose[p.name], mix = mixOf(lp)
+        const have = { open: 0, mid: 0, close: 0 }
+        let worked = 0
+        for (const x of wd) { const l = (x.shifts || {})[p.name]; if (working(l)) { worked++; if (have[kind(l)] !== undefined) have[kind(l)]++ } }
+        const cand = free(p)
+        const need = Math.min(MAX_DAYS_PER_WEEK - worked, cand.length)
+        if (need <= 0) continue
+        // Which shifts are still owed this week. In a short week, opens and the close come before the mid.
+        const rem = { open: Math.max(0, mix.open - have.open), mid: Math.max(0, mix.mid - have.mid), close: Math.max(0, mix.close - have.close) }
+        const kinds = []
+        for (const k of ['open', 'close', 'open', 'mid', 'open', 'open', 'close', 'mid', 'open', 'close', 'mid', 'open']) {
+          if (kinds.length >= need) break
+          if (rem[k] > 0) { kinds.push(k); rem[k]-- }
+        }
+        const count = (k) => kinds.filter((x) => x === k).length
+        // Days they must work: a "never both off" partner is off (unless both always have that day off).
+        const mates = cover.filter((pr) => pr.includes(p.name)).map((pr) => pr.find((n) => n !== p.name))
+        const mateOff = (x, m) => {
+          const mp = loose[m], dw = pd(x.date).getDay()
+          if (!mp || ((lp.days_off || []).includes(dw) && (mp.days_off || []).includes(dw))) return false
+          if (working((x.shifts || {})[m])) return false
+          if (planned[m]) return !planned[m][x.date]
+          return (mp.days_off || []).includes(dw) || off.has(`${x.date}|${m}`)
+        }
+        const must = new Set(cand.filter((x) => mates.some((m) => mateOff(x, m))).map((x) => x.date))
+        const mateHas = (x, k) => mates.some((m) => planned[m]?.[x.date] === k)
+        // Preferred close days, swapping which comes first every other week so the pair takes turns.
+        const pref0 = mix.close_pref.length ? mix.close_pref : mix.close_days
+        const pref = wi % 2 ? [...pref0].reverse() : pref0
+        const closeRank = (x) => {
+          const dw = pd(x.date).getDay(), i = pref.indexOf(dw)
+          return (i >= 0 ? i : 10 + busyRank(x.date)) + (mateHas(x, 'close') ? 5 : 0) + (must.has(x.date) ? 0 : 0.5)
+        }
+        const mine = {}
+        for (const x of cand.filter((y) => can(p, y, 'close')).sort((a, b) => closeRank(a) - closeRank(b)).slice(0, count('close'))) mine[x.date] = 'close'
+        // The other days: days they must work first, then the busiest days.
+        const rest = cand.filter((x) => !mine[x.date]).sort((a, b) => (must.has(b.date) - must.has(a.date)) || busyRank(a.date) - busyRank(b.date))
+        const others = rest.slice(0, kinds.length - Object.keys(mine).length)
+        // Mid on the busiest of those days that the partner isn't already on a mid; opens on the rest.
+        let mids2 = count('mid')
+        for (const x of [...others].filter((y) => can(p, y, 'mid')).sort((a, b) => mateHas(a, 'mid') - mateHas(b, 'mid') || busyRank(a.date) - busyRank(b.date))) {
+          if (!mids2) break
+          mine[x.date] = 'mid'; mids2--
+        }
+        for (const x of others) if (!mine[x.date]) { if (can(p, x, 'open')) mine[x.date] = 'open'; else if (can(p, x, 'mid')) mine[x.date] = 'mid' }
+        planned[p.name] = mine
+        for (const [dt, k] of Object.entries(mine)) plan.set(`${dt}|${p.name}`, k)
+      }
+    })
+  }
+
   const touchedDates = new Set()
   // Pass 0: people who always work this weekday (e.g. Shaw and Jenny on Fridays and Saturdays) go on first.
   for (const pass of [0, 1, 2]) for (const d0 of (pass === 2 ? byBusy : todo)) {
@@ -405,6 +500,18 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
         if (!l) continue
         shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk, l); filled++; touched = true
         placed.add(`${d.date}|${p.name}`)
+      }
+      // People with a set weekly mix: place the shift planned for them today.
+      for (const p of mixPeople) {
+        const k = plan.get(`${d.date}|${p.name}`)
+        if (!k || working(shifts[p.name]) || (week[wk + p.name] || 0) >= MAX_DAYS_PER_WEEK) continue
+        const ofKind = k === 'open' ? opens : k === 'close' ? closes : mids
+        const ok = (x) => !taken.has(x) && pairOk(p, x, shifts) && !ruleBreaks(loose[p.name], d.date, x, off, stationOf(types, d, x), types).length
+        // Higher-numbered slots first, so the low numbers (and O1 / C10) stay for the people who run them.
+        const l = [...all.filter((x) => kind(x) === k).reverse(), ...[...ofKind].reverse()].find(ok)
+        if (!l) continue
+        shifts[p.name] = l; taken.add(l); unfilled.delete(l); bump(p.name, wk, l); filled++; touched = true
+        placed.add(`${d.date}|${p.name}`); locked.add(`${d.date}|${p.name}`)
       }
     }
     if (pass === 1) for (const pair of cover) {
@@ -467,6 +574,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
     const ls = Object.values(row.shifts)
     if (leadOf(types, l)) return true
     if (off?.want?.get(`${row.date}|${n}`)) return true // they asked to work this day; don't move them
+    if (locked.has(`${row.date}|${n}`)) return true // part of someone's set weekly mix
     if (kind(l) === 'close' && ls.filter((x) => kind(x) === 'close').length <= MIN_CLOSERS) return true
     if (kind(l) === 'mid' && ls.filter((x) => kind(x) === 'mid').length <= MIN_MIDS) return true
     const dow2 = pd(row.date).getDay()
@@ -525,7 +633,7 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       for (const u of empties) {
         if (move) break
         const gain = slotRank(slotGroup(kind(u), count[kind(u)]))
-        const donors = Object.entries(sh).filter(([n, l]) => working(l) && kind(l) !== kind(u) && !leadOf(types, l) && placed.has(`${row.date}|${n}`))
+        const donors = Object.entries(sh).filter(([n, l]) => working(l) && kind(l) !== kind(u) && !leadOf(types, l) && placed.has(`${row.date}|${n}`) && !locked.has(`${row.date}|${n}`))
           .sort((a, b) => slotRank(slotGroup(kind(b[1]), count[kind(b[1])] - 1)) - slotRank(slotGroup(kind(a[1]), count[kind(a[1])] - 1)))
         for (const [n, l] of donors) {
           if (slotRank(slotGroup(kind(l), count[kind(l)] - 1)) <= gain) continue
@@ -573,12 +681,12 @@ export function fillDraft({ days, staff, types, pattern, off, from, shuffle = fa
       for (const x of wkDays) {
         if (done || x.date < from) continue
         const row = cur[x.date], sh = row.shifts || {}, mine = sh[p.name]
-        if (!working(mine) || kind(mine) === 'open' || !placed.has(`${x.date}|${p.name}`)) continue
+        if (!working(mine) || kind(mine) === 'open' || !placed.has(`${x.date}|${p.name}`) || locked.has(`${x.date}|${p.name}`)) continue
         // Anyone on a "same shifts" pair with p who's working that day has to move to an open too.
         const mates = (sameOf[p.name] || []).filter((m) => working(sh[m]))
         if (mates.some((m) => kind(sh[m]) !== kind(mine) || !placed.has(`${x.date}|${m}`))) continue
         const group = [p.name, ...mates]
-        const partners = pool.filter((q) => !group.includes(q.name) && kind(sh[q.name]) === 'open' && placed.has(`${x.date}|${q.name}`) &&
+        const partners = pool.filter((q) => !group.includes(q.name) && kind(sh[q.name]) === 'open' && placed.has(`${x.date}|${q.name}`) && !locked.has(`${x.date}|${q.name}`) &&
           (opensIn(q.name, wkDays) > 1 || loose[q.name].shift_kind === 'prefer_open'))
           .sort((a, b) => (loose[a.name].shift_kind === 'prefer_open') - (loose[b.name].shift_kind === 'prefer_open') || opensIn(b.name, wkDays) - opensIn(a.name, wkDays))
         // Try sets of partners (one per group member) until every trade fits every rule.
@@ -637,7 +745,8 @@ export function prefPhrases(p, allStaff, types, pairs = DEFAULT_PAIRS) {
   if ((p.work_days || []).length) out.push(`Always works ${days(p.work_days)}`)
   if (p.shift_kind === 'open') out.push('Opens only')
   if (p.shift_kind === 'close') out.push('Closes only')
-  if (p.shift_kind === 'prefer_open') out.push('Opens preferred (closes only when needed)')
+  if (p.shift_kind === 'prefer_open' && !mixOf(p)) out.push('Opens preferred (closes only when needed)')
+  if (mixOf(p)) { const m = mixOf(p), c = closeDaysText(m); out.push(`Each week: ${mixText(m)}${c ? `; ${c}` : ''}`) }
   for (const [d, ks] of Object.entries(p.no_shifts || {}).sort()) if (ks.length) out.push(dayShiftPhrase(p, +d))
   if (p.can_lead === false) {
     const leads = (types || []).filter((t) => t.lead).map((t) => code(t.label))
@@ -678,6 +787,27 @@ export function openWeekIssues(days, people) {
   return Object.entries(by).flatMap(([k, w]) => people
     .filter((p) => p.shift_kind !== 'close' && w.work[p.name] && !w.open[p.name])
     .map((p) => ({ d: w.last, i: { t: 'noopen', msg: `${p.name} has no open shift the week of ${fmt(k)}`, who: [p.name] } })))
+}
+
+// People with a set weekly mix whose full Monday–Sunday week doesn't match it (managers' fix list).
+export function weekMixIssues(days, people) {
+  const mixed = people.filter((p) => mixOf(p))
+  if (!mixed.length) return []
+  const by = {}
+  for (const d of days) (by[weekKey(d.date)] = by[weekKey(d.date)] || []).push(d)
+  const out = []
+  for (const [k, wd] of Object.entries(by)) {
+    if (wd.length < 7) continue
+    const last = wd.reduce((a, b) => (a.date > b.date ? a : b))
+    for (const p of mixed) {
+      const m = mixOf(p), c = { open: 0, mid: 0, close: 0 }
+      for (const d of wd) { const l = (d.shifts || {})[p.name]; if (working(l) && c[kind(l)] !== undefined) c[kind(l)]++ }
+      if (c.open === m.open && c.mid === m.mid && c.close === m.close) continue
+      if (c.open + c.mid + c.close === 0) continue
+      out.push({ d: last, i: { t: 'mix', msg: `${p.name} has ${mixText(c) || 'no shifts'} the week of ${fmt(k)} (set to ${mixText(m)})`, who: [p.name] } })
+    }
+  }
+  return out
 }
 
 export const shortText = (short) => short.map((s) => `${fmt(s.date)} ${s.label}`).join(', ')

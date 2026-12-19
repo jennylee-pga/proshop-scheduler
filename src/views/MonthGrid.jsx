@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { supabase, must } from '../supabase.js'
 import { DOW, byDay, clock, eventLeads, eventsText, typesFor, timesSource, code, downloadFile, fmt, monthIcsText, stationOf, hasShifts, info, issues, kind, monthName, pd, short, todayIso, working } from '../lib/schedule.js'
 import { downloadExcel } from '../lib/excel.js'
-import { RULE_NAMES, MAX_DAYS_PER_WEEK, weekKey, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
+import { RULE_NAMES, MAX_DAYS_PER_WEEK, weekMixIssues, weekKey, isRequested, noMidIssues, openWeekIssues, prefPhrases, approvedOff, fairness, ruleBreaks, ruleIssues, ruleTag, weekLimitIssues } from '../lib/rules.js'
 
 export default function MonthGrid({ ctx }) {
   const { days, gridStaff, types, me, isManager, month } = ctx
@@ -28,6 +28,7 @@ export default function MonthGrid({ ctx }) {
     // (e.g. Dec 28–31 for January); a problem in such a week is listed on this month's last day of it.
     ...(isManager ? inMonth(weekLimitIssues([...ctx.edgeDays, ...days], gridStaff)) : []),
     ...(isManager ? inMonth(openWeekIssues([...ctx.edgeDays, ...days], gridStaff.map((n) => byName[n]).filter(Boolean))) : []),
+    ...(isManager ? inMonth(weekMixIssues([...ctx.edgeDays, ...days], gridStaff.map((n) => byName[n]).filter(Boolean))) : []),
     ...(isManager ? noMidIssues(days) : []),
   ].sort((a, b) => a.d.date.localeCompare(b.d.date))
   // The other month's days in this month's first and last week (e.g. Dec 28–31 on January), shown in
