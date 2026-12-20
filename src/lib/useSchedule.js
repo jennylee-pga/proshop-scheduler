@@ -72,6 +72,12 @@ export function useSchedule(email) {
       try { setSettings(Object.fromEntries((await must(supabase.from('settings').select('*'))).map((r) => [r.key, r.value]))) }
       catch { setSettings(null) }
     }
+    else {
+      // Staff (not signed in) can't read the requests table, but they can see which dates were asked
+      // for (person, kind, dates; no notes), so requested shifts get their black box for staff too.
+      try { setDayReqs(await must(supabase.from('day_request_marks').select('*'))) }
+      catch { setDayReqs([]) /* request-marks.sql not run yet */ }
+    }
     try {
       setReqs(await must(supabase.from('requests').select('*').order('created_at', { ascending: false }).limit(200)))
     } catch { /* requests are secondary; keep the last list */ }

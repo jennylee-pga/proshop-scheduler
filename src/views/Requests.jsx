@@ -4,7 +4,9 @@ import { fmt, todayIso, working } from '../lib/schedule.js'
 import { weeklyItems } from '../lib/rules.js'
 
 export default function Requests({ ctx }) {
-  const { reqs, isManager, me } = ctx
+  const { isManager, me } = ctx
+  // Managers see everyone's requests. Staff only see requests they sent or that name them (a swap).
+  const reqs = isManager ? ctx.reqs : ctx.reqs.filter((r) => r.from_staff === me.name || r.to_staff === me.name)
   const pend = reqs.filter((r) => r.status === 'pending')
   const done = reqs.filter((r) => r.status !== 'pending').slice(0, 30)
 

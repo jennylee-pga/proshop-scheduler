@@ -648,3 +648,44 @@ export function PairDialog({ ctx, onClose }) {
     </Modal>
   )
 }
+
+// Set the same weekly mix (e.g. 2 opens, 1 mid, 2 closes) for several people at once. Starts with everyone
+// in the equal share who doesn't have a mix yet. 0 / 0 / 0 removes the mix from the people ticked.
+export function MixDialog({ ctx, onClose }) {
+  const people = ctx.allStaff.filter((p) => p.active && p.on_schedule)
+  const [pick, setPick] = useState(people.filter((p) => p.equal_share !== false && !p.week_mix).map((p) => p.name))
+  const [mix, setMix] = useState({ open: 2, mid: 1, close: 2 })
+  const total = mix.open + mix.mid + mix.close
+  const toggle = (n) => setPick((x) => (x.includes(n) ? x.filter((y) => y !== n) : [...x, n]))
+  const setN = (k, v) => setMix((m) => ({ ...m, [k]: Math.max(0, Math.min(5, +v || 0)) }))
+  const tag = (p) => (p.week_mix ? `${p.week_mix.open}O/${p.week_mix.mid}M/${p.week_mix.close}C now` : p.equal_share === false ? 'scheduled by hand' : '')
+  return (
+    <Modal title="Shifts each week" submitLabel={total ? `Set for ${pick.length} ${pick.length === 1 ? 'person' : 'people'}` : `Remove for ${pick.length}`} onClose={onClose} onSubmit={async () => {
+      if (!pick.length) throw new Error('Tick at least one person')
+      if (total > 5) throw new Error('A week can have at most 5 shifts')
+      for (const n of pick) {
+        const p = people.find((x) => x.name === n)
+        // Keep each person's own close days (e.g. Jeremy's) when only the counts change.
+        const keep = p.week_mix ? { close_days: p.week_mix.close_days || [], close_pref: p.week_mix.close_pref || [] } : { close_days: [], close_pref: [] }
+        try { await must(supabase.from('staff').update({ week_mix: total ? { ...mix, ...keep } : null }).eq('id', p.id)) }
+        catch (e) { throw new Error(/week_mix/.test(e.message) ? 'Run supabase/week-mix.sql in Supabase first.' : e.message) }
+      }
+      ctx.toast(total ? `Saved: ${pick.length} ${pick.length === 1 ? 'person' : 'people'} get ${mix.open} opens, ${mix.mid} mid${mix.mid === 1 ? '' : 's'}, ${mix.close} closes each week.` : 'Removed.'); ctx.reload()
+    }}>
+      <div className="row-flex" style={{ gap: 10 }}>
+        {[['open', 'Opens'], ['mid', 'Mids'], ['close', 'Closes']].map(([k, t]) => (
+          <label key={k} className="small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{t}
+            <input type="number" min={0} max={5} style={{ width: 56 }} value={mix[k]} onChange={(e) => setN(k, e.target.value)} aria-label={`${t} each week`} /></label>
+        ))}
+        <span className="muted small">= {total} days a week</span>
+      </div>
+      <div className="f" role="group" aria-label="Who">
+        <span style={{ fontWeight: 600, fontSize: 15 }}>For</span>
+        <div className="days-pick">
+          {people.map((p) => <label key={p.name}><input type="checkbox" checked={pick.includes(p.name)} onChange={() => toggle(p.name)} />{p.name}{tag(p) && <span className="muted small">&nbsp;· {tag(p)}</span>}</label>)}
+        </div>
+      </div>
+      <p className="muted small" style={{ margin: 0 }}>Each person can still be changed on their own (tap their name). Set 0 / 0 / 0 to remove the weekly mix from the people ticked.</p>
+    </Modal>
+  )
+}

@@ -16,7 +16,8 @@ const box = { top: thin, left: thin, bottom: thin, right: thin }
 
 // off = approvedOff(reqs, dayReqs) from rules.js: cells that came from a request get a black border.
 // edgeDays = the other month's days in this month's first/last week; shown in gray (read only in the app).
-export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off, edgeDays = [] }) {
+// showCover = list shifts needing cover in the Events column (managers' downloads only).
+export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off, edgeDays = [], showCover = false }) {
   const prevEdge = edgeDays.filter((e) => e.date < days[0]?.date).map((e) => ({ ...e, edge: true }))
   const nextEdge = edgeDays.filter((e) => e.date > days[days.length - 1]?.date).map((e) => ({ ...e, edge: true }))
   const rowsAll = [...prevEdge, ...days, ...nextEdge].sort((a, b) => a.date.localeCompare(b.date))
@@ -78,7 +79,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off, edg
     const base = (cell, extra = {}) => Object.assign(cell, {
       border: box,
       alignment: { horizontal: 'center', vertical: 'middle' }, font: { size: 11, color: { argb: C.ink } },
-      ...(weekend ? { fill: fill(C.weekend) } : {}), ...extra,
+      ...extra, // weekends look the same as other days
       // The other month's days: gray with gray italic text, whatever the shift.
       ...(d.edge ? { fill: fill(GRAY), font: { italic: true, size: 10, color: { argb: GRAY_INK } } } : {}),
     })
@@ -101,7 +102,7 @@ export function buildWorkbook(ExcelJS, { month, days, gridStaff, types, off, edg
             : { value: 'OFF', font: { size: 10, color: { argb: 'FFA6ADA9' } } })
       })
     }
-    const ev = [...(eventsText(d) ? [eventsText(d)] : []), ...((d.unfilled || []).length ? [`Needs cover: ${d.unfilled.join(', ')}`] : [])].join(' · ')
+    const ev = [...(eventsText(d) ? [eventsText(d)] : []), ...(showCover && (d.unfilled || []).length ? [`Needs cover: ${d.unfilled.join(', ')}`] : [])].join(' · ')
     base(row.getCell(nCols), { value: ev, alignment: { horizontal: 'left', vertical: 'middle', wrapText: true }, font: { size: 10, color: { argb: C.ink } } })
     if (ev.length > 34) row.height = 28
     r++
@@ -178,7 +179,7 @@ function stationsSheet(wb, { month, days, types }) {
     const base = (cell, extra = {}) => Object.assign(cell, {
       border: { ...box, ...(dow === 0 ? { bottom: { style: 'medium', color: { argb: C.mut } } } : {}) },
       alignment: { horizontal: 'center', vertical: 'middle', wrapText: true }, font: { size: 9, color: { argb: C.ink } },
-      ...(weekend ? { fill: fill(C.weekend) } : {}), ...extra,
+      ...extra, // weekends look the same as other days
     })
     base(row.getCell(1), { value: `${MON[dd.getMonth()].slice(0, 3)} ${dd.getDate()}`, font: { bold: true, size: 11, color: { argb: C.ink } } })
     base(row.getCell(2), { value: DOW[dow], font: { size: 11, color: { argb: C.ink } } })

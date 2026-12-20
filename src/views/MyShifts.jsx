@@ -35,7 +35,6 @@ export default function MyShifts({ ctx }) {
   const ahead = work.filter((x) => x.d.date >= T)
   const next = ahead[0]
   const totalHours = Math.round(work.reduce((a, x) => a + hours(types, x.l), 0))
-  const pickups = days.filter((d) => d.date >= T && (d.unfilled || []).length && !working((d.shifts || {})[me.name]))
   const mine = days.flatMap((d) => issues(d).filter((i) => (i.who || []).includes(me.name)).map((i) => ({ d, i })))
   const past = all.filter((x) => x.d.date < T)
   const shown = showPast ? all : all.filter((x) => x.d.date >= T)
@@ -81,18 +80,6 @@ export default function MyShifts({ ctx }) {
         <div className="warn">
           Heads up: your schedule has {mine.length === 1 ? 'a conflict' : 'conflicts'} to fix.
           <ul>{mine.map((x, k) => <li key={k}>{fmt(x.d.date)}: {x.i.msg}</li>)}</ul>
-        </div>
-      )}
-
-      {pickups.length > 0 && (
-        <div className="note">
-          <b>Open shifts you could pick up</b>
-          {pickups.flatMap((d) => (d.unfilled || []).map((u) => (
-            <div className="req" key={d.date + u}>
-              <div>{fmt(d.date)} · <Chip label={code(u)} k={kind(u)} /> <span className="muted">{clock(info(types, u).start)}–{clock(info(types, u).end)}</span></div>
-              <button className="btn sm pri" type="button" onClick={() => ctx.openRequest('pickup', d.date, u)}>Pick up</button>
-            </div>
-          )))}
         </div>
       )}
 

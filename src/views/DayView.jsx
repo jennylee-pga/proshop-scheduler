@@ -31,10 +31,9 @@ export default function DayView({ ctx }) {
     return <>{head}<div className="closed"><b>{d.banner || (d.closed ? 'Closed' : 'No shifts posted')}</b><span className="muted">No regular shifts this day.</span></div></>
   }
 
-  // Staff only see shifts that need cover (so they can offer to take one), not conflicts to fix.
-  const iss = issues(d).filter((i) => isManager || i.t === 'open')
+  // Only signed-in managers see this day's problems (conflicts, shifts needing cover). Staff see none.
+  const iss = isManager ? issues(d) : []
   const entries = Object.entries(d.shifts || {})
-  const amOff = !working((d.shifts || {})[me.name])
   const reqOff = approvedOff(ctx.reqs, ctx.dayReqs)
   const evLead = eventLeads(d)
 
@@ -80,10 +79,7 @@ export default function DayView({ ctx }) {
       {iss.length > 0 && (
         <div className={isManager ? 'warn' : 'note'}>
           {iss.map((i, k) => (
-            <div key={k}>{isManager ? '⚠ ' : ''}{i.msg}
-              {i.t === 'open' && amOff && me.on_schedule && d.date >= T &&
-                <> <button className="btn sm" type="button" onClick={() => ctx.openRequest('pickup', d.date, i.slot)}>I'll take it</button></>}
-            </div>
+            <div key={k}>⚠ {i.msg}</div>
           ))}
         </div>
       )}

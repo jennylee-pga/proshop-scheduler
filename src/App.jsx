@@ -8,7 +8,7 @@ import DayView from './views/DayView.jsx'
 import MonthGrid from './views/MonthGrid.jsx'
 import Requests from './views/Requests.jsx'
 import { DEFAULT_BUSY_ORDER, DEFAULT_RULE_ORDER, RULE_NAMES, pairsFrom, slotOrderFrom } from './lib/rules.js'
-import { RequestDialog, CellDialog, DayDialog, StaffDialog, FillDialog, DayRequestDialog, PairDialog } from './views/Dialogs.jsx'
+import { RequestDialog, CellDialog, DayDialog, StaffDialog, FillDialog, DayRequestDialog, PairDialog, MixDialog } from './views/Dialogs.jsx'
 
 const VIEWS = ['mine', 'day', 'month', 'requests']
 const NOBODY = { id: null, name: '', role: 'staff', on_schedule: false }
@@ -124,6 +124,7 @@ function Schedule({ email, onSignIn }) {
     openFill: () => setDialog({ kind: 'fill' }),
     openDayReq: () => setDialog({ kind: 'dayreq' }),
     openPair: () => setDialog({ kind: 'pair' }),
+    openMix: () => setDialog({ kind: 'mix' }),
   }), [data, days, cur, go, me, managerRow, email])
 
   if (data.loading) return <main className="center"><p className="muted">Loading the schedule…</p></main>
@@ -142,7 +143,8 @@ function Schedule({ email, onSignIn }) {
     )
   }
 
-  const pending = data.reqs.filter((r) => r.status === 'pending').length
+  // Waiting requests on the Requests tab badge: all of them for managers, only your own for staff.
+  const pending = data.reqs.filter((r) => r.status === 'pending' && (managerRow || r.from_staff === picked || r.to_staff === picked)).length
   const View = { mine: MyShifts, day: DayView, month: MonthGrid, requests: Requests }[view]
   const close = () => setDialog(null)
 
@@ -188,6 +190,7 @@ function Schedule({ email, onSignIn }) {
       {dialog?.kind === 'fill' && <FillDialog ctx={ctx} onClose={close} />}
       {dialog?.kind === 'dayreq' && <DayRequestDialog ctx={ctx} onClose={close} />}
       {dialog?.kind === 'pair' && <PairDialog ctx={ctx} onClose={close} />}
+      {dialog?.kind === 'mix' && <MixDialog ctx={ctx} onClose={close} />}
       <div className={`toast${toastMsg ? ' show' : ''}`} role="status" aria-live="polite">{toastMsg}</div>
     </>
   )

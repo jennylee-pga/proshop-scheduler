@@ -110,6 +110,7 @@ export default function MonthGrid({ ctx }) {
                 return <th key={n} className={n === me.name ? 'me-col' : ''}>{n}{tag && <small className="rtag">{tag}</small>}</th>
               })}
               <th>Events</th>
+              {fair && <th className="dch" title="Opens · Mids · Closes on each day, and for each week">O · M · C</th>}
             </tr>
           </thead>
           <tbody>
@@ -123,7 +124,7 @@ export default function MonthGrid({ ctx }) {
                 <Fragment key={d.date}>
                 {newWeek && (
                   <tr className="wkgap">
-                    <td colSpan={cols.length + 2}><span>{weekBand(d.date)}</span></td>
+                    <td colSpan={cols.length + 2 + (fair ? 1 : 0)}><span>{weekBand(d.date)}</span></td>
                   </tr>
                 )}
                 {d.edge ? (
@@ -133,6 +134,7 @@ export default function MonthGrid({ ctx }) {
                       ? <td className="span" colSpan={cols.length}>{d.banner || 'Closed'}</td>
                       : cols.map((n) => { const l = (d.shifts || {})[n] || 'OFF'; return <td key={n} className={`c k-${kind(l)}`}><span>{code(l)}</span></td> })}
                     <td className="evs">{eventsText(d, ', ')}</td>
+                    {fair && <DayCount d={d} />}
                   </tr>
                 ) : (
                 <tr className={`${we ? 'we' : ''}${d.date === T ? ' tdy' : ''}${newWeek ? ' wkfirst' : ''}`}>
@@ -156,6 +158,7 @@ export default function MonthGrid({ ctx }) {
                       ? <button type="button" className="evbtn" title="Add or change events and their leads" onClick={() => ctx.openDay(d.date)}>{(d.events || []).length ? <EventList d={d} showOff /> : <span className="evadd">+ Event</span>}</button>
                       : <EventList d={d} />}
                   </td>
+                  {fair && <DayCount d={d} pattern={null} />}
                 </tr>
                 )}
                 {wk && <CountRow label="Week" t={wk} fair={fair} gridStaff={gridStaff} />}
@@ -176,7 +179,7 @@ function ExcelButton({ ctx }) {
   const [busy, setBusy] = useState(false)
   async function go() {
     setBusy(true)
-    try { await downloadExcel({ month: ctx.month, days: ctx.days, edgeDays: ctx.edgeDays, gridStaff: ctx.gridStaff, types: ctx.types, off: approvedOff(ctx.reqs, ctx.dayReqs) }) }
+    try { await downloadExcel({ month: ctx.month, days: ctx.days, edgeDays: ctx.edgeDays, gridStaff: ctx.gridStaff, types: ctx.types, off: approvedOff(ctx.reqs, ctx.dayReqs), showCover: ctx.isManager }) }
     catch (e) { ctx.toast(/^The app was just updated/.test(e.message) ? e.message : `Couldn't make the file: ${e.message}`) }
     finally { setBusy(false) }
   }
@@ -209,6 +212,15 @@ function weekBand(date) {
 }
 
 // Shifts each person works in a week or the month. Out-of-range counts are highlighted.
+// That day's opens · mids · closes, in the column after Events (managers). Under 4 closers is marked.
+function DayCount({ d }) {
+  if (d.closed || !hasShifts(d)) return <td className="dc" />
+  const c = { open: 0, mid: 0, close: 0 }
+  for (const l of Object.values(d.shifts || {})) if (working(l) && kind(l) in c) c[kind(l)]++
+  const low = !d.edge && c.close < 4
+  return <td className={`dc${low ? ' low' : ''}`} title={`${c.open} open${c.open === 1 ? '' : 's'}, ${c.mid} mid${c.mid === 1 ? '' : 's'}, ${c.close} close${c.close === 1 ? '' : 's'}${low ? ' (under 4 closers)' : ''}`}>{c.open} · {c.mid} · {c.close}</td>
+}
+
 function CountRow({ label, t, fair, gridStaff }) {
   const bad = new Set(fair.uneven(t))
   return (
@@ -219,9 +231,12 @@ function CountRow({ label, t, fair, gridStaff }) {
         const over = label === 'Week' && t.counts[n] > MAX_DAYS_PER_WEEK
         const cls = over ? 'over' : !inShare ? 'na' : t.counts[n] < t.lo ? 'lo' : t.counts[n] > t.hi ? 'hi' : ''
         const tip = over ? `More than ${MAX_DAYS_PER_WEEK} days this week` : !inShare ? 'Not in the equal share' : bad.has(n) ? `Fair range is ${t.lo}–${t.hi}` : ''
-        return <td key={n} className={cls} title={tip}>{t.counts[n]}</td>
+        const k = t.kinds?.[n] || { open: 0, mid: 0, close: 0 }
+        return <td key={n} className={cls} title={`${tip ? tip + ' · ' : ''}${k.open} open${k.open === 1 ? '' : 's'}, ${k.mid} mid${k.mid === 1 ? '' : 's'}, ${k.close} close${k.close === 1 ? '' : 's'}`}>
+          <span className="tot">{t.counts[n]}</span>{t.counts[n] > 0 && <span className="omc">{k.open}·{k.mid}·{k.close}</span>}</td>
       })}
       <td className="evs">even = {t.lo === t.hi ? t.lo : `${t.lo}–${t.hi}`} each</td>
+      <td className="dc" title={`${label}: ${t.totals.open} opens, ${t.totals.mid} mids, ${t.totals.close} closes`}>{t.totals.open} · {t.totals.mid} · {t.totals.close}</td>
     </tr>
   )
 }
@@ -314,7 +329,10 @@ function Preferences({ ctx }) {
       <BusyDays ctx={ctx} />
 
       <div className="prefsec">
-        <b>People</b> <span className="muted small">· tap a row to see everything, tap a name to change it</span>
+        <div className="row-flex" style={{ justifyContent: 'space-between' }}>
+          <span><b>People</b> <span className="muted small">· tap a row to see everything, tap a name to change it</span></span>
+          <button className="btn sm" type="button" onClick={ctx.openMix}>Shifts each week for several people…</button>
+        </div>
         {rows.length ? (
           <div className="preflist">
             {rows.map(({ p, prefs, reqs }) => {

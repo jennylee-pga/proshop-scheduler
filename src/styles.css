@@ -1,23 +1,15 @@
-/* Pro Shop Schedule: light blue-gray ground, navy and blue accents (matches the club's schedule app). */
+/* Pro Shop Schedule: neutral and quiet. White ground, near-black text, light grays for shift cells,
+   one dark accent. Color is kept for meaning only: red for event leads and conflicts, amber for rule
+   breaks (managers). Always light, even when the device is in dark mode, so it stays legible. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --bg: #f3f6fb; --ink: #1c2b45; --mut: #7a879b; --line: #dfe6f0; --soft: #eef3fa; --card: #ffffff;
-  --head: #eaf0f8; --band: #e1e9f4; --navy: #1d3461; --onnavy: #ffffff;
-  --accent: #2b5aa6; --accent-soft: #e6eef9; --accent-ink: #1e3f78; --onpri: #ffffff;
-  --open: #fff3dc; --openI: #8a6212; --close: #e3f2ea; --closeI: #256046; --mid: #e4ecfa; --midI: #2b4c86;
+  --bg: #ffffff; --ink: #1f1f1f; --mut: #6e6e6e; --line: #e4e4e4; --soft: #f5f5f5; --card: #ffffff;
+  --head: #ffffff; --band: #f3f3f3; --navy: #262626; --onnavy: #ffffff;
+  --accent: #262626; --accent-soft: #efefef; --accent-ink: #1f1f1f; --onpri: #ffffff;
+  --open: #fafafa; --openI: #1f1f1f; --close: #ececec; --closeI: #1f1f1f; --mid: #f3f3f3; --midI: #1f1f1f;
   --bad: #c0392b; --badbg: #fcecea;
-  --amber: #d4920f; --amberbg: #fdf6e3; --reqline: #111111;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f1724; --ink: #e6ecf5; --mut: #93a1b7; --line: #24324a; --soft: #16223a; --card: #131d30;
-    --head: #121c2d; --band: #1a2840; --navy: #2b4e8c; --onnavy: #ffffff;
-    --accent: #7fa8ec; --accent-soft: #1b2a45; --accent-ink: #b5cdf5; --onpri: #0f1724;
-    --open: #332a14; --openI: #f0cf7e; --close: #1c3127; --closeI: #9fd9b8; --mid: #1c2638; --midI: #a9c4ef;
-    --bad: #f08a7e; --badbg: #3a1c18;
-    --amber: #e8b54a; --amberbg: #33291a; --reqline: #ffffff;
-  }
+  --amber: #c98a12; --amberbg: #fdf6e3; --reqline: #111111;
 }
 * { box-sizing: border-box; min-width: 0; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); overflow-x: clip; -webkit-font-smoothing: antialiased; }
@@ -130,7 +122,6 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g thead th.me-col { background: var(--accent-soft); color: var(--accent-ink); }
 .g th.d { position: sticky; left: 0; background: var(--card); text-align: left; padding: 4px 10px; z-index: 1; font-weight: 600; border-right: 1px solid var(--line); }
 .g thead th.d { z-index: 3; background: var(--band); }
-.g tr.we th.d, .g tr.we td { background: var(--soft); }
 .g tr.tdy th.d { box-shadow: inset 3px 0 var(--accent); }
 .g td.c { min-width: 52px; height: 40px; }
 .g td.c button { all: unset; display: block; width: 100%; height: 40px; line-height: 40px; font-weight: 600; font-size: 16px; cursor: default; }
@@ -260,14 +251,9 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g td.mc.rule { box-shadow: inset 0 0 0 2px var(--amber); }
 .g th .rtag { display: block; font-size: 11px; font-weight: 500; color: var(--mut); }
 /* Month grid: the other month's days in a split week, gray and read only */
-.g tr.edge th.d, .g tr.edge td { background: #e9ebee !important; color: #6b7280; font-style: italic; }
+.g tr.edge th.d, .g tr.edge td { background: #f2f2f2 !important; color: #8a8a8a; font-style: italic; }
 .g tr.edge td.c span { display: block; height: 40px; line-height: 40px; font-weight: 500; font-size: 15px; }
-.edge-key { background: #e9ebee; color: #6b7280; padding: 0 8px; border-radius: 4px; font-style: italic; }
-@media (prefers-color-scheme: dark) {
-  .g tr.edge th.d, .g tr.edge td { background: #1b2230 !important; color: #8b95a7; }
-  .edge-key { background: #1b2230; color: #8b95a7; }
-}
-
+.edge-key { background: #f2f2f2; color: #8a8a8a; padding: 0 8px; border-radius: 4px; font-style: italic; }
 /* Month grid: a labelled gap between weeks */
 .g tr.wkgap td { height: 26px; padding: 0; background: var(--band); border-top: 3px solid var(--navy); border-bottom: 1px solid var(--line); text-align: left; }
 .g tr.wkgap td span { position: sticky; left: 10px; display: inline-block; padding: 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .05em; color: var(--accent-ink); }
@@ -284,9 +270,9 @@ table.g { border-collapse: separate; border-spacing: 0; font-size: 15px; width: 
 .g tr.cnt td.over { background: var(--badbg); color: var(--bad); font-weight: 700; }
 .g tr.cnt td.evs { font-weight: 400; }
 .g tfoot th, .g tfoot td { position: sticky; bottom: 0; }
-.note { background: var(--amberbg); border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
+.note { background: var(--soft); border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
 .pubbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 8px 8px 14px; margin: 8px 0 12px; }
-.pubbar.draft { background: var(--amberbg); border-color: transparent; }
+.pubbar.draft { background: var(--soft); border-color: transparent; }
 .days-pick { display: flex; gap: 6px; flex-wrap: wrap; }
 .days-pick label { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; min-height: 36px; font-weight: 500; cursor: pointer; }
 .days-pick label:has(input:checked) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
@@ -350,15 +336,13 @@ label.check input { width: 22px; height: 22px; }
 /* Events: managers tap the Events cell to add or change them */
 .g td.evs.edit { padding: 0; }
 .g td.evs .evbtn { all: unset; box-sizing: border-box; display: block; width: 100%; min-height: 40px; padding: 10px; cursor: pointer; color: inherit; font-size: 14px; text-align: left; }
-.g td.evs .evbtn:hover, .g td.evs .evbtn:focus-visible { background: rgba(37, 99, 235, .07); outline: none; }
+.g td.evs .evbtn:hover, .g td.evs .evbtn:focus-visible { background: rgba(0, 0, 0, .04); outline: none; }
 .g td.evs .evadd { color: transparent; font-size: 13px; }
-.g tr:hover td.evs .evadd, .g td.evs .evbtn:focus-visible .evadd { color: #2563eb; }
+.g tr:hover td.evs .evadd, .g td.evs .evbtn:focus-visible .evadd { color: #6e6e6e; }
 .evlist { display: flex; flex-wrap: wrap; gap: 6px; }
-.evchip { display: inline-flex; align-items: center; gap: 4px; background: #eef2f8; color: #1d3461; border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 14px; }
-.evchip button { all: unset; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; text-align: center; line-height: 20px; color: #5b6b85; }
-.evchip button:hover { background: #dbe3ef; color: #1d3461; }
-@media (prefers-color-scheme: dark) { .evchip { background: #1f2a3d; color: #dbe4f3; } .evchip button:hover { background: #2b3850; } }
-
+.evchip { display: inline-flex; align-items: center; gap: 4px; background: #f0f0f0; color: #1f1f1f; border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 14px; }
+.evchip button { all: unset; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; text-align: center; line-height: 20px; color: #6e6e6e; }
+.evchip button:hover { background: #e0e0e0; color: #1f1f1f; }
 /* Event leads: red text on light red */
 .g td.c.evlead, .g td.c.evlead button { background: #fee2e2 !important; color: #b91c1c !important; font-weight: 700; }
 .evlead-name { color: #b91c1c; background: #fee2e2; border-radius: 4px; padding: 0 5px; font-weight: 600; font-style: normal; }
@@ -368,17 +352,20 @@ label.check input { width: 22px; height: 22px; }
 .leadrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .leadrow .ev { min-width: 120px; font-weight: 600; font-size: 14px; }
 .leadrow select { flex: 1; min-width: 160px; }
-@media (prefers-color-scheme: dark) {
-  .g td.c.evlead, .g td.c.evlead button { background: #4a1d1d !important; color: #fca5a5 !important; }
-  .evlead-name, .evlead-tag { background: #4a1d1d; color: #fca5a5; }
-  .crew li.evlead .nm { color: #fca5a5; }
-}
-
 /* Month tab: use the whole window width and tighten the grid so all columns fit on a laptop screen */
 main.wide { max-width: none; padding-left: 20px; padding-right: 20px; }
 .g thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
 .g th .rtag { font-size: 10px; line-height: 1.25; max-width: 96px; margin: 2px auto 0; white-space: normal; }
 .g td.c { min-width: 44px; }
 .g td.c button { font-size: 15px; }
-.g td.evs { white-space: normal; min-width: 150px; max-width: 240px; line-height: 1.3; }
+.g td.evs { white-space: normal; min-width: 130px; max-width: 220px; line-height: 1.3; }
 .g th.d { padding: 4px 8px; }
+
+/* Counts split into opens · mids · closes: under each person in the Week/Month rows, and per day */
+.g tr.cnt td .tot { display: block; line-height: 1.2; }
+.g tr.cnt td .omc { display: block; font-size: 10.5px; font-weight: 500; color: var(--mut); line-height: 1.2; letter-spacing: .02em; }
+.g tr.cnt th.d, .g tr.cnt td { height: 36px; }
+.g th.dch { white-space: nowrap; font-size: 12px; }
+.g td.dc { font-size: 13px; white-space: nowrap; padding: 0 6px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.g td.dc.low { color: var(--bad); font-weight: 600; }
+.g tr.cnt td.dc { font-weight: 600; }
