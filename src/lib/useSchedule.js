@@ -14,6 +14,7 @@ export function useSchedule(email) {
   const [days, setDays] = useState(null)
   const [reqs, setReqs] = useState([])
   const [dayReqs, setDayReqs] = useState([])
+  const [weeklyMarks, setWeeklyMarks] = useState([]) // staff view: each person's weekly requests (no other details)
   // Days from the next or previous month that share a Monday–Sunday week with this month's first or
   // last days (e.g. Dec 28–31 for January), so weekly rules can count them. Read only.
   const [edgeDays, setEdgeDays] = useState([])
@@ -36,8 +37,11 @@ export function useSchedule(email) {
       let timeChanges = null
       try { timeChanges = await must(supabase.from('shift_times').select('*').order('from_month')) } catch { /* use the original times */ }
       setBase({ loading: false, staff, types, timeChanges, months, published, error: '' })
+      // Open on this month. If it isn't there (e.g. not published yet for staff), the next month that is,
+      // and only if there's none, the latest past month. Never jump ahead to the newest month by default.
       const now = todayIso().slice(0, 7)
-      setMonth((m) => (m && months.includes(m) ? m : months.includes(now) ? now : months[months.length - 1] || null))
+      const nearest = months.includes(now) ? now : months.find((x) => x > now) || months[months.length - 1] || null
+      setMonth((m) => (m && months.includes(m) ? m : nearest))
     } catch (e) {
       setBase((b) => ({ ...b, loading: false, error: e.message }))
     }
@@ -77,6 +81,8 @@ export function useSchedule(email) {
       // for (person, kind, dates; no notes), so requested shifts get their black box for staff too.
       try { setDayReqs(await must(supabase.from('day_request_marks').select('*'))) }
       catch { setDayReqs([]) /* request-marks.sql not run yet */ }
+      try { setWeeklyMarks(await must(supabase.from('staff_weekly_marks').select('*'))) }
+      catch { setWeeklyMarks([]) /* request-marks.sql not re-run yet */ }
     }
     try {
       setReqs(await must(supabase.from('requests').select('*').order('created_at', { ascending: false }).limit(200)))
@@ -102,5 +108,5 @@ export function useSchedule(email) {
 
   const reload = useCallback(() => { loadBase(); loadDays(monthRef.current); loadReqs() }, [loadBase, loadDays, loadReqs])
 
-  return { ...base, month, setMonth, days, edgeDays, reqs, dayReqs, pairRules, settings, reload }
+  return { ...base, month, setMonth, days, edgeDays, reqs, dayReqs, weeklyMarks, pairRules, settings, reload }
 }

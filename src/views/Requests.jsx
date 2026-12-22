@@ -19,13 +19,15 @@ export default function Requests({ ctx }) {
           : !isManager && <button className="btn" type="button" onClick={() => ctx.go('mine')}>Pick your name to send a request</button>}
       </div>
       <p className="muted">{isManager ? 'Approving a request updates the schedule for everyone right away.' : 'A manager approves requests. Once approved, the schedule updates on its own. To cancel one, ask a manager.'}</p>
-      <div className="card">
-        <h3>Waiting ({pend.length})</h3>
-        {pend.length ? pend.map((r) => <Row key={r.id} r={r} ctx={ctx} waiting />) : <p className="muted">Nothing waiting.</p>}
-      </div>
+      {!isManager && me.on_schedule ? <MyRequests ctx={ctx} reqs={reqs} /> : (
+        <div className="card">
+          <h3>Waiting ({pend.length})</h3>
+          {pend.length ? pend.map((r) => <Row key={r.id} r={r} ctx={ctx} waiting />) : <p className="muted">Nothing waiting.</p>}
+        </div>
+      )}
       {isManager && <ScheduleRequests ctx={ctx} />}
       {isManager && <WeeklyRequests ctx={ctx} />}
-      {done.length > 0 && (
+      {isManager && done.length > 0 && (
         <div className="card" style={{ marginTop: 14 }}>
           <h3>Recent decisions</h3>
           {done.map((r) => <Row key={r.id} r={r} ctx={ctx} />)}
@@ -130,6 +132,45 @@ function WeeklyRequests({ ctx }) {
           <button className="btn sm ghost" type="button" disabled={busy === it.p.name + it.key} onClick={() => remove(it)}>Remove</button>
         </div>
       )) : <p className="muted">No weekly requests yet.</p>}
+    </div>
+  )
+}
+
+// Staff view: every request for this person in one list, newest dates first among upcoming ones.
+// Includes what they sent in the app (swap / day off, any status) and what a manager entered for them
+// ahead of time (days off, opens only, closes only; read from day_request_marks, no notes).
+function MyRequests({ ctx, reqs }) {
+  const { me } = ctx
+  const T = todayIso()
+  const what = { off: 'Day off', open: 'Opens only', close: 'Closes only' }
+  const when = (r) => (r.start_date === r.end_date ? fmt(r.start_date) : `${fmt(r.start_date)} – ${fmt(r.end_date)}`)
+  const ahead = (ctx.dayReqs || []).filter((r) => r.staff_name === me.name && r.end_date >= T)
+    .map((r) => ({ key: 'd' + r.id, date: r.start_date, node: <><b>{r.kind === 'off' && r.start_date !== r.end_date ? 'Days off' : what[r.kind] || r.kind}</b> · {when(r)}</>, sub: 'Entered by a manager', status: 'approved' }))
+  // Same wording as above: "Day off · Fri Jan 15", "Swap with Tim · Sat Jan 9" (or "Swap with Nate" when someone else asked).
+  const text = (r) => r.type === 'timeoff' ? <><b>Day off</b> · {fmt(r.date)}</>
+    : r.type === 'swap' ? <><b>Swap with {r.from_staff === me.name ? r.to_staff : r.from_staff}</b> · {fmt(r.date)}</>
+    : <><b>Pick up {r.slot}</b> · {fmt(r.date)}</>
+  // Weekly requests a manager set up for them (e.g. off every Thursday, opens every Monday).
+  const mark = (ctx.weeklyMarks || []).find((x) => x.name === me.name)
+  const weekly = (mark ? weeklyItems(mark) : []).filter((it) => /^(off|day)/.test(it.key))
+    .map((it) => ({ key: 'w' + it.key, date: '', node: <b>{it.text}</b>, sub: 'Every week · entered by a manager', status: 'approved' }))
+  const sent = reqs.map((r) => ({ key: 'r' + r.id, date: r.date, node: text(r),
+    sub: [r.type === 'swap' && r.to_staff === me.name && `${r.from_staff} asked`, r.note && `“${r.note}”`, r.decided_by && r.status !== 'pending' && `${r.status === 'approved' ? 'Approved' : 'Denied'} by ${r.decided_by}`].filter(Boolean).join(' · '),
+    status: r.status }))
+  const all = [...weekly, ...[...ahead, ...sent].sort((a, b) => (a.date < T) - (b.date < T) || (a.date < T ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)))]
+  const label = { pending: 'waiting', approved: 'approved', denied: 'denied' }
+  return (
+    <div className="card">
+      <h3>{me.name}'s requests ({all.length})</h3>
+      {all.length ? all.map((x) => (
+        <div className="req" key={x.key} style={x.date && x.date < T ? { opacity: 0.6 } : undefined}>
+          <div>
+            {x.node}
+            {x.sub && <div className="muted small">{x.sub}</div>}
+          </div>
+          <span className={`st ${x.status}`}>{label[x.status] || x.status}</span>
+        </div>
+      )) : <p className="muted">No requests yet. Tap New request to ask for a day off or a swap.</p>}
     </div>
   )
 }

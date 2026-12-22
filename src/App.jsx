@@ -104,6 +104,7 @@ function Schedule({ email, onSignIn }) {
     edgeDays: data.edgeDays || [], // neighbouring month's days in this month's first/last week (read only)
     reqs: data.reqs,
     dayReqs: data.dayReqs,
+    weeklyMarks: data.weeklyMarks || [], // staff view: weekly requests per person (from staff_weekly_marks)
     pairRules: data.pairRules, // raw rows, or null before pairs.sql is run
     pairs: pairsFrom(data.pairRules),
     settings: data.settings, // null before schema.sql adds the settings table
