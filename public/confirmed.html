@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Email confirmed · Pro Shop Scheduler</title>
+  <meta name="robots" content="noindex" />
+  <style>
+    body { margin: 0; font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #1f1f1f; background: #fff; }
+    main { max-width: 440px; margin: 0 auto; padding: 64px 24px; }
+    h1 { font-size: 28px; margin: 0 0 10px; letter-spacing: -.01em; }
+    p { color: #444; margin: 0 0 14px; }
+    .err h1 { color: #c0392b; }
+  </style>
+</head>
+<body>
+  <!-- Supabase's "Confirm your signup" link for the Pro Shop Scheduler phone app lands here. -->
+  <main id="ok">
+    <h1>Your email is confirmed</h1>
+    <p>Go back to the <b>Pro Shop Scheduler</b> app and sign in with your email and password.</p>
+    <p>You can close this page.</p>
+  </main>
+  <main id="bad" class="err" hidden>
+    <h1>That link didn’t work</h1>
+    <p id="why">It may have expired or already been used.</p>
+    <p>In the app, tap <b>Sign in</b>. If it says your email isn’t confirmed yet, tap <b>Send the confirmation email again</b>.</p>
+  </main>
+  <script>
+    // Supabase adds error details to the address when a link is expired or already used.
+    var q = new URLSearchParams(location.hash.slice(1) + '&' + location.search.slice(1))
+    if (q.get('error') || q.get('error_code')) {
+      document.getElementById('ok').hidden = true
+      document.getElementById('bad').hidden = false
+      if (q.get('error_description')) document.getElementById('why').textContent = q.get('error_description').replace(/\+/g, ' ') + '.'
+    }
+  </script>
+</body>
+</html>
