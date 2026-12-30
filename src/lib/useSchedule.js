@@ -4,6 +4,12 @@ import { iso, pd, todayIso } from './schedule.js'
 
 // Columns the public may read. Emails are only visible to signed-in managers.
 const PUBLIC_STAFF = 'id,name,role,on_schedule,active,sort'
+// photo_url needs supabase/photos.sql; until it's run, load staff without it.
+const loadStaff = async (email) => {
+  const q = (cols) => supabase.from('staff').select(cols).order('sort').order('name')
+  if (email) return must(q('*'))
+  try { return await must(q(PUBLIC_STAFF + ',photo_url')) } catch { return must(q(PUBLIC_STAFF)) }
+}
 
 // Loads staff, shift types, the chosen month's days and recent requests,
 // and keeps them fresh with Supabase realtime plus a refetch when the tab regains focus.
@@ -26,7 +32,7 @@ export function useSchedule(email) {
   const loadBase = useCallback(async () => {
     try {
       const [staff, types, ms] = await Promise.all([
-        must(supabase.from('staff').select(email ? '*' : PUBLIC_STAFF).order('sort').order('name')),
+        loadStaff(email),
         must(supabase.from('shift_types').select('*').order('sort')),
         // Staff only get published months back; managers get drafts too.
         must(supabase.from('months').select('*').order('month')),

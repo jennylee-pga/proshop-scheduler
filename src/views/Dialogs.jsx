@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import Modal from '../components/Modal.jsx'
+import Avatar from '../components/Avatar.jsx'
+import { removeStaffPhoto, setStaffPhoto } from '../lib/photo.js'
 import { supabase, must } from '../supabase.js'
 import { DOW, DOWL, byDay, code, fmt, hasShifts, info, monthName, span, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
 import { MIN_CLOSERS, approvedOff, slotNames, clearForRegenerate, fillDraft, patternFrom, ruleBreaks, shortText } from '../lib/rules.js'
@@ -208,6 +210,33 @@ export function DayDialog({ ctx, date, onClose }) {
   )
 }
 
+// A manager adds or changes someone's photo. It saves straight away (separately from the Save button).
+function PhotoField({ ctx, person }) {
+  const [url, setUrl] = useState(person.photo_url || '')
+  const [busy, setBusy] = useState(false)
+  if (!ctx.isManager) return null
+  const run = async (fn, done) => {
+    setBusy(true)
+    try { await fn(); ctx.toast(done); ctx.reload() } catch (e) { ctx.toast(e.message) } finally { setBusy(false) }
+  }
+  const pick = (e) => {
+    const f = e.target.files?.[0]; e.target.value = ''
+    if (f) run(async () => setUrl(await setStaffPhoto({ ...person, photo_url: url }, f)), 'Photo saved')
+  }
+  return (
+    <div className="photo-field">
+      <Avatar person={{ name: person.name, photo_url: url }} size={64} />
+      <div className="row-flex">
+        <label className={`btn sm${busy ? ' disabled' : ''}`}>
+          {busy ? 'Saving…' : url ? 'Change photo' : 'Add photo'}
+          <input type="file" accept="image/*" onChange={pick} disabled={busy} hidden />
+        </label>
+        {url && !busy && <button type="button" className="btn sm ghost" onClick={() => run(async () => { await removeStaffPhoto({ ...person, photo_url: url }); setUrl('') }, 'Photo removed')}>Remove</button>}
+      </div>
+    </div>
+  )
+}
+
 export function StaffDialog({ ctx, person, onClose }) {
   const isNew = !person
   const [name, setName] = useState(person?.name || '')
@@ -261,6 +290,7 @@ export function StaffDialog({ ctx, person, onClose }) {
       ctx.reload()
     }}>
       {isNew && <label className="f">Name (as it should appear on the schedule)<input value={name} onChange={(e) => setName(e.target.value)} /></label>}
+      {isNew ? <p className="muted small" style={{ margin: 0 }}>You can add a photo after saving.</p> : <PhotoField ctx={ctx} person={person} />}
       <label className="f">Role
         <select value={role} onChange={(e) => setRole(e.target.value)} disabled={self}>
           <option value="staff">Staff (no sign-in)</option>

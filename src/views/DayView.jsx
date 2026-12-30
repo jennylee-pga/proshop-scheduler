@@ -1,3 +1,4 @@
+import Avatar from '../components/Avatar.jsx'
 import { approvedOff, isRequested } from '../lib/rules.js'
 import { KIND_NAME, clock, code, eventLeads, eventsText, fmt, hasShifts, info, issues, kind, leadOf, slotNum, stationList, stationOf, todayIso, working } from '../lib/schedule.js'
 
@@ -56,7 +57,7 @@ export default function DayView({ ctx }) {
             <ul className="crew">
               {grp.people.map(([n, l]) => (
                 <li key={n} className={`${n === me.name ? 'me' : ''}${evLead[n] ? ' evlead' : ''}`}>
-                  <span className="av" aria-hidden="true">{n.slice(0, 1)}</span>
+                  <Avatar name={n} person={ctx.staff.find((s) => s.name === n)} />
                   <span className="nm">{n}{leadOf(types, l) && <span className="lead">{leadOf(types, l)}</span>}{evLead[n] && <span className="evlead-tag">Leads {evLead[n].join(', ')}</span>}</span>
                   <span className={`chip k-${k}${isRequested(reqOff, d.date, n, l) ? ' reqd' : ''}`} title={isRequested(reqOff, d.date, n, l) ? 'From a request' : undefined}>{code(l)}</span>
                 </li>

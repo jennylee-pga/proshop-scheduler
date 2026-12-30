@@ -91,6 +91,13 @@ These rules are enforced by the database (Supabase row-level security), not just
 
 **Scheduling rules** (Month tab → Staff → tap a name): days off every week, opens only / closes only, which stations they can work, and whether they count toward the equal share. Current rules: Jeremy and Abelino work opens only, never O1 or C10, with Sundays off; Shaw has Wednesdays off; Jenny and Shaw aren't in the equal share.
 
+## Staff photos
+
+Managers add a photo from Month → manager tools → tap a person → **Add photo**. Staff (who don't sign in)
+can see photos on the Day view but can't upload or change them. One-time setup: run
+`supabase/photos.sql` in The Quarry's Supabase project (SQL Editor). Until then the app works as before,
+without photos.
+
 ## Changing shift times or lunch slots
 
 Edit the `shift_types` table in Supabase (**Table Editor → shift_types**). Changes show up in the app right away.
